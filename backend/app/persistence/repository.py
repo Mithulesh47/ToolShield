@@ -355,6 +355,47 @@ class ExperimentRepository:
             return self._get_experiment(conn, experiment_id)
 
     @_wrap_sqlite_errors
+    def get_experiment_snapshot(
+        self, experiment_id: str
+    ) -> tuple[ExperimentRecord, list[ConditionRecord], list[AggregateRecord]]:
+        """Read experiment, ordered conditions and aggregates in one snapshot.
+
+        A deferred read transaction gives a consistent view while status,
+        conditions and aggregates are loaded. Missing experiments raise the
+        established ``MissingExperimentError``; no row is mutated.
+        """
+
+        with self._connect() as conn:
+            conn.execute("BEGIN")
+            try:
+                record = self._get_experiment(conn, experiment_id)
+                condition_rows = conn.execute(
+                    """
+                    SELECT * FROM conditions
+                    WHERE experiment_id = ?
+                    ORDER BY matrix_index
+                    """,
+                    (experiment_id,),
+                ).fetchall()
+                aggregate_rows = conn.execute(
+                    """
+                    SELECT * FROM aggregates
+                    WHERE experiment_id = ?
+                    ORDER BY strategy
+                    """,
+                    (experiment_id,),
+                ).fetchall()
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+        return (
+            record,
+            [self._condition_from_row(row) for row in condition_rows],
+            [self._aggregate_from_row(row) for row in aggregate_rows],
+        )
+
+    @_wrap_sqlite_errors
     def list_experiments(
         self,
         *,

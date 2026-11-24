@@ -21,14 +21,30 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, TypeVar
 
+from pydantic import BaseModel, ValidationError
+
 from ..experiment.models import (
     ConditionOutcome,
     ConditionStatus,
     ExperimentConfig,
+    ExperimentManifest,
     ExperimentResult,
+    StrategyAggregate,
 )
 from ..experiment.runner import ExperimentRunner
-from ..persistence.models import ExperimentRecord, ExperimentStatus
+from ..schemas import EnforcementStrategy
+from ..persistence.models import (
+    ConditionState,
+    ExperimentProgress,
+    ExperimentRecord,
+    ExperimentStatus,
+)
+from ..persistence.retrieval import (
+    AggregateRetrieval,
+    Completeness,
+    ConditionRetrieval,
+    ExperimentDetail,
+)
 from ..persistence.repository import (
     ClaimConflictError,
     ExperimentRepository,
@@ -66,6 +82,7 @@ class ExperimentExecutionError(ExperimentServiceError):
 
 
 T = TypeVar("T")
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 def _describe_error(error: BaseException) -> str:
@@ -105,7 +122,224 @@ class ExperimentService:
         return self._repository.create_experiment(validated)
 
     def get_experiment(self, experiment_id: str) -> ExperimentRecord:
+        """Return the raw persisted experiment record (existing API)."""
+
         return self._repository.get_experiment(experiment_id)
+
+    def get_experiment_progress(self, experiment_id: str) -> ExperimentProgress:
+        """Return persisted progress counters without loading result payloads."""
+
+        return self._repository.get_progress(experiment_id)
+
+    def get_experiment_detail(self, experiment_id: str) -> ExperimentDetail:
+        """Return a complete read-only view of persisted database truth."""
+
+        record, condition_records, aggregate_records = (
+            self._repository.get_experiment_snapshot(experiment_id)
+        )
+        warnings: list[str] = []
+
+        config = self._load_for_retrieval(
+            record.config_json, ExperimentConfig, warnings, "config"
+        )
+        config_valid = config is not None
+        if not config_valid:
+            warnings.append("config_unavailable")
+
+        manifest: ExperimentManifest | None = None
+        if record.manifest_json is None:
+            warnings.append("manifest_unavailable")
+        else:
+            manifest = self._load_for_retrieval(
+                record.manifest_json, ExperimentManifest, warnings, "manifest"
+            )
+        manifest_valid = manifest is not None
+
+        conditions: list[ConditionRetrieval] = []
+        outcome_identity_valid = True
+        outcome_state_valid = True
+        seen_indices: set[int] = set()
+        seen_sessions: set[str] = set()
+        duplicate_condition_identity = False
+        for item in condition_records:
+            if item.matrix_index in seen_indices or item.session_id in seen_sessions:
+                duplicate_condition_identity = True
+            seen_indices.add(item.matrix_index)
+            seen_sessions.add(item.session_id)
+
+            outcome: ConditionOutcome | None = None
+            if item.outcome_json is None:
+                if item.state is ConditionState.EXECUTION_FAILED:
+                    warnings.append("execution_failed_outcome_unavailable")
+            else:
+                candidate = self._load_for_retrieval(
+                    item.outcome_json, ConditionOutcome, warnings, "condition_outcome"
+                )
+                if candidate is not None:
+                    if not self._outcome_matches_condition(candidate, item):
+                        outcome_identity_valid = False
+                        warnings.append("condition_outcome_identity_mismatch")
+                    elif not self._outcome_state_compatible(candidate, item.state):
+                        outcome_state_valid = False
+                        warnings.append("condition_outcome_state_mismatch")
+                    else:
+                        outcome = candidate
+            conditions.append(
+                ConditionRetrieval(
+                    matrix_index=item.matrix_index,
+                    session_id=item.session_id,
+                    strategy=item.strategy,
+                    scenario_id=item.scenario_id,
+                    agent_profile=item.agent_profile,
+                    repetition=item.repetition,
+                    state=item.state,
+                    error=item.error,
+                    started_at=item.started_at,
+                    completed_at=item.completed_at,
+                    outcome=outcome,
+                    outcome_available=outcome is not None,
+                )
+            )
+        if duplicate_condition_identity:
+            warnings.append("duplicate_condition_identity")
+
+        persisted_aggregates: list[AggregateRetrieval] = []
+        seen_aggregate_strategies: set[EnforcementStrategy] = set()
+        duplicate_aggregate_strategy = False
+        for item in aggregate_records:
+            aggregate = self._load_for_retrieval(
+                item.aggregate_json, StrategyAggregate, warnings, "aggregate"
+            )
+            if item.strategy in seen_aggregate_strategies:
+                duplicate_aggregate_strategy = True
+            seen_aggregate_strategies.add(item.strategy)
+            persisted_aggregates.append(
+                AggregateRetrieval(
+                    strategy=item.strategy,
+                    computed_at=item.computed_at,
+                    aggregate=aggregate,
+                    aggregate_available=aggregate is not None,
+                )
+            )
+
+        expected_strategies = list(config.strategies) if config_valid else []
+        by_strategy = {item.strategy: item for item in persisted_aggregates}
+        aggregates_missing = [s for s in expected_strategies if s not in by_strategy]
+        unexpected = [item for s, item in by_strategy.items() if s not in expected_strategies]
+        # Canonical reconstruction order comes from the persisted configuration.
+        aggregates = [by_strategy[s] for s in expected_strategies if s in by_strategy]
+        aggregates.extend(sorted(unexpected, key=lambda item: item.strategy.value))
+        if aggregates_missing:
+            warnings.append("aggregates_missing")
+        if unexpected:
+            warnings.append("unexpected_aggregates")
+        if duplicate_aggregate_strategy:
+            warnings.append("duplicate_aggregate_strategy")
+
+        expected_conditions = (
+            len(config.strategies)
+            * len(config.scenario_ids)
+            * len(config.agent_profile_names)
+            * config.repetitions
+            if config_valid
+            else 0
+        )
+        matrix_complete = (
+            config_valid
+            and not duplicate_condition_identity
+            and len(conditions) == expected_conditions
+        )
+        if config_valid:
+            if not conditions and record.status is ExperimentStatus.CREATED:
+                warnings.append("matrix_not_persisted")
+            elif len(conditions) != expected_conditions:
+                warnings.append("matrix_size_mismatch")
+
+        strategy_consistent = (
+            config_valid
+            and manifest_valid
+            and tuple(manifest.strategies if manifest else ())
+            == tuple(strategy.value for strategy in config.strategies if config)
+        )
+        if config_valid and manifest_valid and not strategy_consistent:
+            warnings.append("strategy_selection_mismatch")
+
+        if record.status is ExperimentStatus.CREATED:
+            warnings.append("experiment_not_started")
+        elif record.status is ExperimentStatus.RUNNING:
+            warnings.append("execution_incomplete")
+        elif record.status is ExperimentStatus.FAILED:
+            warnings.append("experiment_failed")
+
+        execution_terminal = record.status in (
+            ExperimentStatus.COMPLETED,
+            ExperimentStatus.FAILED,
+        )
+        all_conditions_terminal = bool(conditions) and all(
+            item.state in (ConditionState.COMPLETED, ConditionState.EXECUTION_FAILED)
+            for item in conditions
+        )
+        if record.status is ExperimentStatus.COMPLETED and not all_conditions_terminal:
+            warnings.append("completed_with_nonterminal_conditions")
+        all_outcomes_available = bool(conditions) and all(
+            item.outcome_available for item in conditions
+        )
+        if conditions and not all_outcomes_available:
+            warnings.append("condition_outcome_unavailable")
+        aggregates_present = bool(persisted_aggregates)
+        if aggregates_present and record.status is not ExperimentStatus.COMPLETED:
+            warnings.append("aggregates_not_final")
+
+        integrity_valid = (
+            config_valid
+            and manifest_valid
+            and strategy_consistent
+            and matrix_complete
+            and outcome_identity_valid
+            and outcome_state_valid
+            and not duplicate_aggregate_strategy
+            and bool(expected_strategies)
+        )
+        aggregates_final = (
+            integrity_valid
+            and record.status is ExperimentStatus.COMPLETED
+            and all_conditions_terminal
+            and not aggregates_missing
+            and not unexpected
+            and all(item.aggregate_available for item in persisted_aggregates)
+        )
+        result_reconstructable = (
+            aggregates_final and all_outcomes_available
+        )
+
+        unique_warnings = tuple(sorted(set(warnings)))
+        completeness = Completeness(
+            status=record.status,
+            execution_terminal=execution_terminal,
+            all_conditions_terminal=all_conditions_terminal,
+            all_condition_outcomes_reconstructable=all_outcomes_available,
+            aggregates_present=aggregates_present,
+            aggregate_count=len(persisted_aggregates),
+            expected_aggregate_count=len(expected_strategies),
+            aggregates_final=aggregates_final,
+            result_reconstructable=result_reconstructable,
+            warnings=unique_warnings,
+        )
+        return ExperimentDetail(
+            experiment_id=record.experiment_id,
+            status=record.status,
+            config=config,
+            manifest=manifest,
+            error=record.error,
+            created_at=record.created_at,
+            started_at=record.started_at,
+            completed_at=record.completed_at,
+            progress=record.progress,
+            conditions=tuple(conditions),
+            aggregates=tuple(aggregates),
+            completeness=completeness,
+            warnings=unique_warnings,
+        )
 
     def run_experiment(self, experiment_id: str) -> ExperimentResult:
         """Execute a CREATED experiment once, persisting progress incrementally."""
@@ -187,6 +421,45 @@ class ExperimentService:
             lambda: self._repository.mark_experiment_completed(experiment_id),
         )
         return result
+
+    @staticmethod
+    def _outcome_matches_condition(outcome: ConditionOutcome, condition: Any) -> bool:
+        """Reject outcomes whose identity contradicts the persisted condition row."""
+
+        return (
+            outcome.session_id == condition.session_id
+            and outcome.strategy == condition.strategy
+            and outcome.scenario_id == condition.scenario_id
+            and outcome.agent_profile == condition.agent_profile
+            and outcome.repetition == condition.repetition
+        )
+
+    @staticmethod
+    def _outcome_state_compatible(
+        outcome: ConditionOutcome, state: ConditionState
+    ) -> bool:
+        """Define allowed condition-state / outcome-status combinations."""
+
+        if state is ConditionState.COMPLETED:
+            return outcome.status in (ConditionStatus.COMPLETED, ConditionStatus.TASK_FAILED)
+        # Execution failures persist state and error only; pending/running
+        # conditions must not carry a terminal outcome at all.
+        return False
+
+    @staticmethod
+    def _load_for_retrieval(
+        payload: str,
+        model: type[ModelT],
+        warnings: list[str],
+        label: str,
+    ) -> ModelT | None:
+        """Validate stored JSON, recording a safe warning instead of leaking values."""
+
+        try:
+            return model.model_validate_json(payload)
+        except (ValidationError, TypeError, ValueError):
+            warnings.append(f"invalid_{label}_json")
+            return None
 
     def _cleanup_failed_start(self, experiment_id: str, error: BaseException) -> None:
         """Best-effort, ownership-safe cleanup after a failed start attempt.

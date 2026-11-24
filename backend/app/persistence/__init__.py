@@ -16,6 +16,12 @@ from .models import (
     dump_model,
     load_model,
 )
+from .retrieval import (
+    AggregateRetrieval,
+    Completeness,
+    ConditionRetrieval,
+    ExperimentDetail,
+)
 from .repository import (
     ClaimConflictError,
     DuplicateAggregateError,
@@ -32,6 +38,10 @@ from .repository import (
 __all__ = [
     "SCHEMA_VERSION",
     "AggregateRecord",
+    "AggregateRetrieval",
+    "Completeness",
+    "ConditionRetrieval",
+    "ExperimentDetail",
     "ClaimConflictError",
     "ConditionRecord",
     "ConditionState",
