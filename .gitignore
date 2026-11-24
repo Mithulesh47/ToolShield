@@ -22,3 +22,11 @@ htmlcov/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Generated dataset artifacts (rebuild with: python -m backend.app.data build)
+backend/app/data/generated/
+
+# Externally downloaded corpora (never committed; see docs/data-sources.md)
+backend/app/data/external/
+*.corpus.jsonl
+*.corpus.csv
