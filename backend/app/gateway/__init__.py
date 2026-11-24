@@ -33,6 +33,13 @@ from .context import (
     parse_email_address,
     synthetic_security_context,
 )
+from .pipeline import (
+    AuditSink,
+    GatewayExecutionPipeline,
+    GatewayExecutionRequest,
+    PipelineAuditRecord,
+    filter_tool_result,
+)
 from .strategies import (
     AdaptiveGuardStrategy,
     AdaptiveRiskConfig,
@@ -71,6 +78,12 @@ __all__ = [
     "normalize_domain",
     "parse_email_address",
     "synthetic_security_context",
+    # Pipeline
+    "AuditSink",
+    "GatewayExecutionPipeline",
+    "GatewayExecutionRequest",
+    "PipelineAuditRecord",
+    "filter_tool_result",
     # Strategies
     "AdaptiveGuardStrategy",
     "AdaptiveRiskConfig",
