@@ -32,12 +32,18 @@ from ..experiment.models import (
     StrategyAggregate,
 )
 from ..experiment.runner import ExperimentRunner
+from ..exports import ExperimentExport, build_export, export_to_json
 from ..schemas import EnforcementStrategy
 from ..persistence.models import (
     ConditionState,
     ExperimentProgress,
     ExperimentRecord,
     ExperimentStatus,
+)
+from ..reconciliation import (
+    FindingSeverity,
+    ReconciliationFinding,
+    ReconciliationReport,
 )
 from ..persistence.retrieval import (
     AggregateRetrieval,
@@ -83,6 +89,79 @@ class ExperimentExecutionError(ExperimentServiceError):
 
 T = TypeVar("T")
 ModelT = TypeVar("ModelT", bound=BaseModel)
+
+# Stable warning codes from retrieval mapped to reconciliation semantics.
+# Values: (severity, blocks_reconstruction, blocks_aggregate_finality, message)
+_WARNING_RULES: dict[str, tuple[FindingSeverity, bool, bool, str]] = {
+    "config_unavailable": (
+        FindingSeverity.ERROR, True, True, "persisted configuration is unavailable"
+    ),
+    "invalid_config_json": (
+        FindingSeverity.ERROR, True, True, "persisted configuration JSON is invalid"
+    ),
+    "manifest_unavailable": (
+        FindingSeverity.ERROR, True, True, "persisted manifest is unavailable"
+    ),
+    "invalid_manifest_json": (
+        FindingSeverity.ERROR, True, True, "persisted manifest JSON is invalid"
+    ),
+    "strategy_selection_mismatch": (
+        FindingSeverity.ERROR, True, True, "manifest and config strategies disagree"
+    ),
+    "matrix_not_persisted": (
+        FindingSeverity.INFO, True, True, "planned matrix has not been persisted"
+    ),
+    "matrix_size_mismatch": (
+        FindingSeverity.ERROR, True, True, "persisted condition count is inconsistent"
+    ),
+    "duplicate_condition_identity": (
+        FindingSeverity.ERROR, True, True, "duplicate condition identity detected"
+    ),
+    "experiment_not_started": (
+        FindingSeverity.INFO, False, False, "experiment has not started"
+    ),
+    "execution_incomplete": (
+        FindingSeverity.INFO, True, False, "experiment execution is incomplete"
+    ),
+    "experiment_failed": (
+        FindingSeverity.INFO, True, False, "experiment lifecycle ended in failure"
+    ),
+    "execution_failed_outcome_unavailable": (
+        FindingSeverity.INFO, True, False,
+        "execution-failed condition has no full outcome (intentional limitation)",
+    ),
+    "condition_outcome_unavailable": (
+        FindingSeverity.INFO, True, False, "one or more condition outcomes are unavailable"
+    ),
+    "invalid_condition_outcome_json": (
+        FindingSeverity.ERROR, True, True, "condition outcome JSON is invalid"
+    ),
+    "condition_outcome_identity_mismatch": (
+        FindingSeverity.ERROR, True, True, "condition outcome identity contradicts its row"
+    ),
+    "condition_outcome_state_mismatch": (
+        FindingSeverity.ERROR, True, True, "condition outcome status contradicts its state"
+    ),
+    "aggregates_missing": (
+        FindingSeverity.WARNING, True, True, "one or more strategy aggregates are missing"
+    ),
+    "unexpected_aggregates": (
+        FindingSeverity.ERROR, True, True, "unexpected strategy aggregate detected"
+    ),
+    "duplicate_aggregate_strategy": (
+        FindingSeverity.ERROR, True, True, "duplicate strategy aggregate detected"
+    ),
+    "invalid_aggregate_json": (
+        FindingSeverity.ERROR, True, True, "aggregate JSON is invalid"
+    ),
+    "aggregates_not_final": (
+        FindingSeverity.WARNING, True, True, "aggregates are not final for this lifecycle state"
+    ),
+    "completed_with_nonterminal_conditions": (
+        FindingSeverity.ERROR, True, True,
+        "COMPLETED experiment has nonterminal conditions",
+    ),
+}
 
 
 def _describe_error(error: BaseException) -> str:
@@ -339,6 +418,122 @@ class ExperimentService:
             aggregates=tuple(aggregates),
             completeness=completeness,
             warnings=unique_warnings,
+        )
+
+    def export_experiment(self, experiment_id: str) -> ExperimentExport:
+        """Return a deterministic, redacted export of persisted truth."""
+
+        return build_export(self.get_experiment_detail(experiment_id))
+
+    def export_experiment_json(self, experiment_id: str) -> str:
+        """Serialize the export deterministically (no export-time metadata)."""
+
+        return export_to_json(self.export_experiment(experiment_id))
+
+    def reconcile_experiment(self, experiment_id: str) -> ReconciliationReport:
+        """Return deterministic, read-only reconciliation findings.
+
+        Rules are derived from the already validated retrieval detail; this
+        method performs no writes, no simulation and no lifecycle transitions.
+        """
+
+        detail = self.get_experiment_detail(experiment_id)
+        findings: list[ReconciliationFinding] = []
+        for code in detail.warnings:
+            rule = _WARNING_RULES.get(code)
+            if rule is None:
+                continue
+            severity, blocks_result, blocks_aggregates, message = rule
+            if detail.status is not ExperimentStatus.COMPLETED and code in (
+                "aggregates_missing",
+                "aggregates_not_final",
+            ):
+                severity = FindingSeverity.INFO
+            if (
+                detail.status is ExperimentStatus.CREATED
+                and code == "manifest_unavailable"
+            ):
+                severity = FindingSeverity.INFO
+            findings.append(
+                ReconciliationFinding(
+                    code=code,
+                    severity=severity,
+                    entity=detail.experiment_id,
+                    message=message,
+                    blocks_reconstruction=blocks_result,
+                    blocks_aggregate_finality=blocks_aggregates,
+                )
+            )
+
+        conditions = detail.conditions
+        if (
+            detail.status is ExperimentStatus.RUNNING
+            and conditions
+            and detail.completeness.all_conditions_terminal
+        ):
+            findings.append(
+                ReconciliationFinding(
+                    code="running_with_terminal_conditions",
+                    severity=FindingSeverity.WARNING,
+                    entity=detail.experiment_id,
+                    message="RUNNING experiment has only terminal conditions",
+                    blocks_reconstruction=True,
+                    blocks_aggregate_finality=False,
+                )
+            )
+        if detail.status is ExperimentStatus.FAILED and (
+            not detail.completeness.all_conditions_terminal
+            or not detail.completeness.all_condition_outcomes_reconstructable
+        ):
+            findings.append(
+                ReconciliationFinding(
+                    code="failed_with_partial_data",
+                    severity=FindingSeverity.INFO,
+                    entity=detail.experiment_id,
+                    message="FAILED experiment retains legitimate partial data",
+                    blocks_reconstruction=True,
+                    blocks_aggregate_finality=False,
+                )
+            )
+        reconstructed = detail.to_result()
+        if (reconstructed is not None) != detail.completeness.result_reconstructable:
+            findings.append(
+                ReconciliationFinding(
+                    code="reconstruction_flag_mismatch",
+                    severity=FindingSeverity.ERROR,
+                    entity=detail.experiment_id,
+                    message="reconstruction flag disagrees with reconstruction result",
+                    blocks_reconstruction=True,
+                    blocks_aggregate_finality=True,
+                )
+            )
+        if (
+            detail.status is ExperimentStatus.COMPLETED
+            and not detail.completeness.aggregates_final
+            and not any(
+                finding.blocks_aggregate_finality
+                and finding.code
+                not in ("aggregates_not_final", "reconstruction_flag_mismatch")
+                for finding in findings
+            )
+        ):
+            findings.append(
+                ReconciliationFinding(
+                    code="aggregate_finality_inconsistent",
+                    severity=FindingSeverity.ERROR,
+                    entity=detail.experiment_id,
+                    message="COMPLETED experiment has no explained aggregate finality failure",
+                    blocks_reconstruction=True,
+                    blocks_aggregate_finality=True,
+                )
+            )
+
+        return ReconciliationReport(
+            experiment_id=detail.experiment_id,
+            status=detail.status,
+            findings=tuple(
+                sorted(findings, key=lambda item: (item.code, item.entity or ""))
+            ),
         )
 
     def run_experiment(self, experiment_id: str) -> ExperimentResult:
