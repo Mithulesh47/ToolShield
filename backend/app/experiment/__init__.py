@@ -18,6 +18,7 @@ from .models import (
     ExperimentManifest,
     ExperimentResult,
     MatrixCondition,
+    PreparedExperiment,
     StrategyAggregate,
 )
 from .runner import ExperimentRunner, build_matrix
@@ -33,6 +34,7 @@ __all__ = [
     "ExperimentResult",
     "ExperimentRunner",
     "MatrixCondition",
+    "PreparedExperiment",
     "StrategyAggregate",
     "aggregate_experiment",
     "aggregate_strategy",

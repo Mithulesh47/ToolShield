@@ -186,7 +186,12 @@ def _safe_error(error: str | None) -> str | None:
 
 
 class ExperimentRepository:
-    """Repository for experiment lifecycle, matrix and aggregate records."""
+    """Repository for experiment lifecycle, matrix and aggregate records.
+
+    ``fail_experiment_if_created`` is the ownership-safe cleanup primitive: it
+    conditionally fails a still-CREATED experiment in one transaction and
+    cannot overwrite a RUNNING or terminal state claimed by another caller.
+    """
 
     def __init__(self, db_path: str | Path, *, timeout: float = 30.0) -> None:
         self._path = Path(db_path)
@@ -515,6 +520,38 @@ class ExperimentRepository:
             return self._get_experiment(conn, experiment_id)
 
     @_wrap_sqlite_errors
+    def fail_experiment_if_created(
+        self,
+        experiment_id: str,
+        *,
+        error: str | None = None,
+        completed_at: str | None = None,
+    ) -> bool:
+        """Fail an experiment only while it is still atomically ``CREATED``.
+
+        The status guard and the update share one write transaction, so another
+        caller cannot claim the experiment between an ownership check and this
+        cleanup. Returns ``True`` only when this call performed the transition.
+        """
+
+        with self._transaction() as conn:
+            result = conn.execute(
+                """
+                UPDATE experiments
+                SET status = ?, error = ?, completed_at = ?
+                WHERE experiment_id = ? AND status = ?
+                """,
+                (
+                    ExperimentStatus.FAILED.value,
+                    _safe_error(error),
+                    completed_at or _utc_now(),
+                    experiment_id,
+                    ExperimentStatus.CREATED.value,
+                ),
+            )
+            return result.rowcount == 1
+
+    @_wrap_sqlite_errors
     def update_experiment_failure(
         self,
         experiment_id: str,
@@ -722,6 +759,14 @@ class ExperimentRepository:
         *,
         completed_at: str | None = None,
     ) -> ConditionRecord:
+        """Persist an execution failure as state plus sanitized error only.
+
+        Unlike :meth:`complete_condition`, this stores no ``outcome_json``.
+        Callers still receive the full failed ``ConditionOutcome`` in the
+        returned ``ExperimentResult``, but a complete result cannot be rebuilt
+        from storage alone when execution failures occurred. This is an
+        intentional limitation of the current milestone.
+        """
         with self._transaction() as conn:
             self._get_condition(conn, session_id)
             result = conn.execute(
@@ -756,6 +801,13 @@ class ExperimentRepository:
         *,
         computed_at: str | None = None,
     ) -> AggregateRecord:
+        """Store one strategy aggregate in its own transaction.
+
+        Aggregates are stored individually, so a failure partway through an
+        experiment can leave partial rows. Consumers must not treat stored
+        aggregates as final unless the experiment status is ``COMPLETED``;
+        retrieval must expose that completeness explicitly.
+        """
         if not isinstance(aggregate, StrategyAggregate):
             raise TypeError("aggregate must be a StrategyAggregate")
         strategy = aggregate.strategy.value

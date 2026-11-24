@@ -549,6 +549,24 @@ class TestExperimentStates:
         with pytest.raises(InvalidTransitionError):
             repo.mark_experiment_failed("exp-1", error="again")
 
+    def test_fail_if_created_is_atomic_and_single_use(self, repo, sample) -> None:
+        repo.create_experiment(sample.config)
+
+        assert repo.fail_experiment_if_created("exp-1", error="setup failed") is True
+        assert repo.get_experiment("exp-1").status is ExperimentStatus.FAILED
+        assert repo.fail_experiment_if_created("exp-1", error="again") is False
+        assert repo.get_experiment("exp-1").error == "setup failed"
+
+    def test_fail_if_created_rejects_running_experiment(self, repo, sample) -> None:
+        started_repo(repo, sample)
+
+        assert repo.fail_experiment_if_created("exp-1", error="late cleanup") is False
+        assert repo.get_experiment("exp-1").status is ExperimentStatus.RUNNING
+        assert repo.get_experiment("exp-1").error is None
+
+    def test_fail_if_created_rejects_missing_experiment(self, repo) -> None:
+        assert repo.fail_experiment_if_created("missing") is False
+
 
 class TestAtomicityAndConcurrency:
     def test_start_rolls_back_on_matrix_insertion_failure(

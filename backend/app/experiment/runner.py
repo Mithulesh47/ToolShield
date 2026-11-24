@@ -45,10 +45,12 @@ from .models import (
     ExperimentManifest,
     ExperimentResult,
     MatrixCondition,
+    PreparedExperiment,
 )
 
 __all__ = [
     "ExperimentRunner",
+    "PreparedExperiment",
     "build_matrix",
 ]
 
@@ -147,8 +149,8 @@ class ExperimentRunner:
     def max_steps(self) -> int:
         return self._max_steps
 
-    def run(self, config: ExperimentConfig) -> ExperimentResult:
-        """Run the experiment and return conditions plus strategy aggregates."""
+    def prepare(self, config: ExperimentConfig | Mapping[str, Any]) -> PreparedExperiment:
+        """Validate and prepare an experiment without executing any condition."""
 
         experiment_config = (
             config
@@ -163,19 +165,64 @@ class ExperimentRunner:
             scenario_id: self._build_task(scenario)
             for scenario_id, scenario in scenarios_by_id.items()
         }
-
-        conditions = [
-            self._execute_condition(planned=planned, tasks_by_id=tasks_by_id)
-            for planned in build_matrix(experiment_config)
-        ]
-
-        return ExperimentResult(
-            experiment_id=experiment_config.experiment_id,
+        return PreparedExperiment(
             config=experiment_config,
+            matrix=tuple(build_matrix(experiment_config)),
             manifest=self._build_manifest(experiment_config),
-            conditions=conditions,
-            strategy_results=aggregate_experiment(experiment_config, conditions),
+            tasks_by_id=tasks_by_id,
         )
+
+    def run_condition(
+        self,
+        prepared: PreparedExperiment,
+        planned: MatrixCondition | Mapping[str, Any],
+    ) -> ConditionOutcome:
+        """Execute exactly one planned condition of a prepared experiment."""
+
+        condition = (
+            planned
+            if isinstance(planned, MatrixCondition)
+            else MatrixCondition.model_validate(planned)
+        )
+        if condition not in prepared.matrix:
+            raise ValueError(
+                "planned condition does not belong to the prepared experiment: "
+                f"{condition.session_id}"
+            )
+        return self._execute_condition(
+            planned=condition, tasks_by_id=prepared.tasks_by_id
+        )
+
+    def assemble_result(
+        self,
+        prepared: PreparedExperiment,
+        outcomes: Sequence[ConditionOutcome],
+    ) -> ExperimentResult:
+        """Build the final result from prepared context and ordered outcomes."""
+
+        ordered = list(outcomes)
+        expected_ids = [item.session_id for item in prepared.matrix]
+        actual_ids = [item.session_id for item in ordered]
+        if actual_ids != expected_ids:
+            raise ValueError(
+                "condition outcomes must match the prepared matrix order and size"
+            )
+        return ExperimentResult(
+            experiment_id=prepared.config.experiment_id,
+            config=prepared.config,
+            manifest=prepared.manifest,
+            conditions=ordered,
+            strategy_results=aggregate_experiment(prepared.config, ordered),
+        )
+
+    def run(self, config: ExperimentConfig | Mapping[str, Any]) -> ExperimentResult:
+        """Run the experiment and return conditions plus strategy aggregates."""
+
+        prepared = self.prepare(config)
+        outcomes = [
+            self.run_condition(prepared, planned) for planned in prepared.matrix
+        ]
+        return self.assemble_result(prepared, outcomes)
 
     @staticmethod
     def _effective_max_steps(simulator: object) -> int | None:

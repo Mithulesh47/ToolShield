@@ -9,11 +9,19 @@ per-condition records, and explicitly denominated strategy aggregates.
 from __future__ import annotations
 
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, Mapping
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
-from ..agent.models import SimulationResult
+from ..agent.models import SimulationResult, SimulationTask
 from ..analysis.models import GoalCheckResult, SessionMetrics
 from ..classifier.models import BehaviorClassification
 from ..schemas import EnforcementStrategy
@@ -28,6 +36,7 @@ __all__ = [
     "ExperimentManifest",
     "ExperimentResult",
     "MatrixCondition",
+    "PreparedExperiment",
     "StrategyAggregate",
 ]
 
@@ -161,6 +170,69 @@ class ExperimentManifest(BaseModel):
     ground_truth_fingerprint: str | None = None
     pipeline_fingerprint: str | None = None
     limitations: tuple[str, ...] = ()
+
+
+class PreparedExperiment(BaseModel):
+    """Immutable snapshot produced once and reused for incremental execution.
+
+    A frozen Pydantic model alone is shallow: mutable nested models and dicts
+    would still be reachable. The configuration and task mapping are therefore
+    stored as a JSON snapshot and an ordered tuple, and exposed as read-only
+    properties that reconstruct fresh values. Mutating a returned value cannot
+    change the prepared execution context. Construction from the original
+    ``config``/``tasks_by_id`` keyword names remains supported.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    config_snapshot: str
+    matrix: tuple[MatrixCondition, ...]
+    manifest: ExperimentManifest
+    task_snapshot: tuple[SimulationTask, ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _snapshot_inputs(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        values = dict(data)
+        config = values.pop("config", None)
+        if config is not None and "config_snapshot" not in values:
+            validated = (
+                config
+                if isinstance(config, ExperimentConfig)
+                else ExperimentConfig.model_validate(config)
+            )
+            values["config_snapshot"] = validated.model_dump_json()
+        tasks = values.pop("tasks_by_id", None)
+        if tasks is not None and "task_snapshot" not in values:
+            values["task_snapshot"] = tuple(
+                value
+                if isinstance(value, SimulationTask)
+                else SimulationTask.model_validate(value)
+                for _, value in sorted(tasks.items(), key=lambda item: str(item[0]))
+            )
+        return values
+
+    @field_validator("config_snapshot")
+    @classmethod
+    def _config_snapshot_is_valid(cls, value: str) -> str:
+        ExperimentConfig.model_validate_json(value)
+        return value
+
+    @property
+    def config(self) -> ExperimentConfig:
+        """A fresh configuration copy equal to the prepared snapshot."""
+
+        return ExperimentConfig.model_validate_json(self.config_snapshot)
+
+    @property
+    def tasks_by_id(self) -> Mapping[str, SimulationTask]:
+        """A read-only task mapping derived from the prepared snapshot."""
+
+        return MappingProxyType(
+            {task.task_id: task for task in self.task_snapshot}
+        )
 
 
 class ConditionOutcome(BaseModel):
