@@ -24,6 +24,7 @@ from ...schemas import (
     TaskContract,
     ToolProposal,
 )
+from ...data.classes import DataClass
 from ..baseline import BaselineResult
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "BaselineFailure",
     "Strategy",
     "check_baseline",
+    "validate_task_contract",
 ]
 
 
@@ -127,3 +129,25 @@ def check_baseline(
     return BaselineCheck(
         baseline, None, "baseline evaluation permits the proposal"
     )
+
+
+def validate_task_contract(contract: TaskContract | None) -> TaskContract | None:
+    """Revalidate a task contract and its canonical data-class names.
+
+    ``TaskContract`` deliberately keeps data classes as interoperable strings.
+    Strategies must therefore resolve them against ``DataClass`` before they
+    are security-relevant. Invalid constructed instances fail closed.
+    """
+
+    if not isinstance(contract, TaskContract):
+        return None
+    try:
+        validated = TaskContract.model_validate(contract.model_dump())
+        for data_class in (
+            *validated.allowed_data_classes,
+            *validated.forbidden_data_classes,
+        ):
+            DataClass(data_class)
+    except Exception:  # noqa: BLE001 - contracts are fail-closed inputs
+        return None
+    return validated

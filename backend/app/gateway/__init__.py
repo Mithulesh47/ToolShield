@@ -33,7 +33,16 @@ from .context import (
     parse_email_address,
     synthetic_security_context,
 )
-from .strategies import PermissionOnlyStrategy, Strategy, TaskContractStrategy
+from .strategies import (
+    AdaptiveGuardStrategy,
+    AdaptiveRiskConfig,
+    PermissionOnlyStrategy,
+    RiskAssessment,
+    RiskSignal,
+    RiskSignalResult,
+    Strategy,
+    TaskContractStrategy,
+)
 
 __all__ = [
     # Baseline
@@ -63,7 +72,12 @@ __all__ = [
     "parse_email_address",
     "synthetic_security_context",
     # Strategies
+    "AdaptiveGuardStrategy",
+    "AdaptiveRiskConfig",
     "PermissionOnlyStrategy",
+    "RiskAssessment",
+    "RiskSignal",
+    "RiskSignalResult",
     "Strategy",
     "TaskContractStrategy",
 ]

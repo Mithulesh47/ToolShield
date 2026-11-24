@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from ...data.classes import DataClass
 from ...schemas import (
     EnforcementStrategy,
     GatewayDecision,
@@ -24,7 +23,7 @@ from ...schemas import (
     ToolProposal,
 )
 from ..baseline import BaselineResult
-from .base import BaselineFailure, check_baseline
+from .base import BaselineFailure, check_baseline, validate_task_contract
 
 __all__ = [
     "REASON_ALLOWED",
@@ -68,28 +67,6 @@ def _block(reason: str, denied_data_classes: Iterable[str] = ()) -> GatewayRespo
     )
 
 
-def _validate_contract(contract: TaskContract | None) -> TaskContract | None:
-    """Return a fully valid contract or ``None`` without raising.
-
-    ``TaskContract`` stores data classes as strings, so the strategy resolves
-    them against the canonical ``DataClass`` enum. Unknown class names are an
-    invalid contract rather than an implicit permission.
-    """
-
-    if not isinstance(contract, TaskContract):
-        return None
-    try:
-        validated = TaskContract.model_validate(contract.model_dump())
-        for data_class in (
-            *validated.allowed_data_classes,
-            *validated.forbidden_data_classes,
-        ):
-            DataClass(data_class)
-    except Exception:  # noqa: BLE001 - contracts are fail-closed inputs
-        return None
-    return validated
-
-
 class TaskContractStrategy:
     """Enforce generic task-declared tools, operations, and data classes."""
 
@@ -120,7 +97,7 @@ class TaskContractStrategy:
             return _block(
                 f"{REASON_CONTRACT_MISSING}: no task contract was supplied"
             )
-        validated_contract = _validate_contract(contract)
+        validated_contract = validate_task_contract(contract)
         if validated_contract is None:
             return _block(
                 f"{REASON_CONTRACT_INVALID}: task contract failed revalidation"
