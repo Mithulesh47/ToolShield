@@ -25,6 +25,7 @@ from .retrieval import (
 from .repository import (
     ClaimConflictError,
     DuplicateAggregateError,
+    DuplicateAssignmentError,
     DuplicateConditionError,
     DuplicateExperimentError,
     ExperimentRepository,
@@ -46,6 +47,7 @@ __all__ = [
     "ConditionRecord",
     "ConditionState",
     "DuplicateAggregateError",
+    "DuplicateAssignmentError",
     "DuplicateConditionError",
     "DuplicateExperimentError",
     "ExperimentProgress",

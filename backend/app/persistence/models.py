@@ -11,7 +11,7 @@ import json
 from enum import Enum
 from typing import TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..analysis.models import SessionMetrics
 from ..classifier.models import BehaviorClassification
@@ -21,6 +21,8 @@ from ..experiment.models import (
     ExperimentManifest,
     StrategyAggregate,
 )
+from ..integrations.flagsmith.errors import InvalidAssignmentError
+from ..integrations.flagsmith.models import FlagAssignment
 from ..schemas import EnforcementStrategy
 
 __all__ = [
@@ -37,7 +39,7 @@ __all__ = [
 ]
 
 #: Initial SQLite schema version, also stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA_VERSION_TEXT = str(SCHEMA_VERSION)
 
 
@@ -102,6 +104,7 @@ class ExperimentRecord(BaseModel):
     conditions_failed_execution: int = 0
     conditions_pending: int = 0
     conditions_running: int = 0
+    assignment_json: str | None = None
     schema_version: str = SCHEMA_VERSION_TEXT
 
     @property
@@ -113,6 +116,17 @@ class ExperimentRecord(BaseModel):
         if self.manifest_json is None:
             return None
         return load_model(self.manifest_json, ExperimentManifest)
+
+    @property
+    def assignment(self) -> FlagAssignment | None:
+        if self.assignment_json is None:
+            return None
+        from .repository import PersistenceError
+
+        try:
+            return load_model(self.assignment_json, FlagAssignment)
+        except (ValidationError, InvalidAssignmentError) as exc:
+            raise PersistenceError("invalid assignment JSON") from exc
 
     @property
     def progress(self) -> "ExperimentProgress":

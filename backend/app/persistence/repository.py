@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence, TypeVar
 
+from pydantic_core import ValidationError
+
 from ..experiment.models import (
     ConditionOutcome,
     ExperimentConfig,
@@ -23,6 +25,8 @@ from ..experiment.models import (
     MatrixCondition,
     StrategyAggregate,
 )
+from ..integrations.flagsmith.errors import InvalidAssignmentError
+from ..integrations.flagsmith.models import FlagAssignment
 from ..schemas import EnforcementStrategy
 from .models import (
     SCHEMA_VERSION,
@@ -34,11 +38,13 @@ from .models import (
     ExperimentRecord,
     ExperimentStatus,
     dump_model,
+    load_model,
 )
 
 __all__ = [
     "ClaimConflictError",
     "DuplicateAggregateError",
+    "DuplicateAssignmentError",
     "DuplicateConditionError",
     "DuplicateExperimentError",
     "ExperimentRepository",
@@ -55,6 +61,7 @@ CREATE TABLE IF NOT EXISTS experiments (
     status TEXT NOT NULL,
     config_json TEXT NOT NULL,
     manifest_json TEXT NULL,
+    assignment_json TEXT NULL,
     error TEXT NULL,
     created_at TEXT NOT NULL,
     started_at TEXT NULL,
@@ -134,6 +141,12 @@ class DuplicateAggregateError(PersistenceError):
         )
         self.experiment_id = experiment_id
         self.strategy = strategy
+
+
+class DuplicateAssignmentError(PersistenceError):
+    def __init__(self, experiment_id: str) -> None:
+        super().__init__(f"assignment already exists for experiment: {experiment_id}")
+        self.experiment_id = experiment_id
 
 
 class ClaimConflictError(PersistenceError):
@@ -240,8 +253,33 @@ class ExperimentRepository:
                     pass
                 conn.executescript(SCHEMA_SQL)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            elif version == 1:
+                # Migrate v1 -> v2 inside one ``BEGIN IMMEDIATE`` transaction so
+                # the column addition and version bump commit or roll back
+                # together. A failed migration leaves the v1 database intact.
+                with self._transaction() as migrate_conn:
+                    self._migrate_v1(migrate_conn)
             elif version != SCHEMA_VERSION:
                 raise SchemaVersionError(version, SCHEMA_VERSION)
+
+    def _migrate_v1(self, conn: sqlite3.Connection) -> None:
+        """Bring a schema v1 database up to the latest schema version.
+
+        Runs inside the caller's write transaction. The nullable
+        ``assignment_json`` column is added only when absent; the schema version
+        is then bumped. Existing rows are never rewritten, so experiments,
+        conditions, aggregates and counters are preserved as-is.
+        """
+
+        columns = [
+            row[1]
+            for row in conn.execute("PRAGMA table_info(experiments)").fetchall()
+        ]
+        if "assignment_json" not in columns:
+            conn.execute(
+                "ALTER TABLE experiments ADD COLUMN assignment_json TEXT NULL"
+            )
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     # -- row conversion ---------------------------------------------------
 
@@ -912,3 +950,73 @@ class ExperimentRepository:
                 f"aggregate not found: {experiment_id}/{strategy_value}"
             )
         return self._aggregate_from_row(row)
+
+    # -- assignment operations ---------------------------------------------
+
+    @_wrap_sqlite_errors
+    def get_assignment(self, experiment_id: str) -> FlagAssignment | None:
+        """Return the stored assignment for an experiment, or ``None`` if none.
+
+        The stored JSON is validated against :class:`FlagAssignment` on read;
+        corrupted data raises :class:`PersistenceError`.
+        """
+        with self._connect() as conn:
+            self._get_experiment(conn, experiment_id)
+            row = conn.execute(
+                "SELECT assignment_json FROM experiments WHERE experiment_id = ?",
+                (experiment_id,),
+            ).fetchone()
+        if row is None:
+            raise MissingExperimentError(experiment_id)
+        if row["assignment_json"] is None:
+            return None
+        try:
+            return load_model(row["assignment_json"], FlagAssignment)
+        except (ValidationError, InvalidAssignmentError) as exc:
+            raise PersistenceError("invalid assignment JSON") from exc
+
+    @_wrap_sqlite_errors
+    def store_assignment(
+        self,
+        experiment_id: str,
+        assignment: FlagAssignment,
+    ) -> FlagAssignment:
+        """Atomically store an assignment for an experiment.
+
+        The assignment is write-once/immutable:
+
+        - If no assignment exists, it is stored and returned.
+        - If an identical assignment already exists, it is returned unchanged.
+        - If a different assignment already exists, :class:`DuplicateAssignmentError`
+          is raised.
+        - The experiment lifecycle status is not altered.
+
+        Persistence is independent of the experiment lifecycle state: no status,
+        condition counter or aggregate is touched by this method.
+        """
+        if not isinstance(assignment, FlagAssignment):
+            raise TypeError("assignment must be a FlagAssignment")
+        with self._transaction() as conn:
+            self._get_experiment(conn, experiment_id)
+            row = conn.execute(
+                "SELECT assignment_json FROM experiments WHERE experiment_id = ?",
+                (experiment_id,),
+            ).fetchone()
+            existing_json = row["assignment_json"] if row else None
+            if existing_json is not None:
+                try:
+                    existing = load_model(existing_json, FlagAssignment)
+                except (ValidationError, InvalidAssignmentError) as exc:
+                    raise PersistenceError("invalid assignment JSON") from exc
+                if existing.fingerprint == assignment.fingerprint:
+                    return existing
+                raise DuplicateAssignmentError(experiment_id)
+            conn.execute(
+                """
+                UPDATE experiments
+                SET assignment_json = ?
+                WHERE experiment_id = ?
+                """,
+                (dump_model(assignment), experiment_id),
+            )
+            return assignment
