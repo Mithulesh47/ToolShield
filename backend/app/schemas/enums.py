@@ -10,6 +10,7 @@ from enum import Enum
 
 __all__ = [
     "EnforcementStrategy",
+    "ExperimentMode",
     "FollowUpType",
     "GatewayDecision",
     "SessionOutcome",
@@ -22,6 +23,18 @@ class EnforcementStrategy(str, Enum):
     PERMISSION_ONLY = "permission_only"
     TASK_CONTRACT = "task_contract"
     ADAPTIVE_GUARD = "adaptive_guard"
+
+
+class ExperimentMode(str, Enum):
+    """Operating mode of a persisted experiment.
+
+    ``CONTROLLED`` preserves the historical strategy-matrix behaviour. The
+    experiments selected by a flag (``FLAGSMITH_ASSIGNED``) execute exactly one
+    strategy chosen by the authoritative persisted assignment.
+    """
+
+    CONTROLLED = "CONTROLLED"
+    FLAGSMITH_ASSIGNED = "FLAGSMITH_ASSIGNED"
 
 
 class GatewayDecision(str, Enum):

@@ -12,7 +12,7 @@ import json
 import re
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ...schemas import EnforcementStrategy
 from .errors import InvalidAssignmentError
@@ -25,6 +25,7 @@ _TIMESTAMP_RE = re.compile(
 )
 
 __all__ = [
+    "AssignmentBinding",
     "AssignmentRequest",
     "AssignmentSource",
     "FlagAssignment",
@@ -77,6 +78,21 @@ class AssignmentRequest(BaseModel):
         if len(set(variants)) != len(variants):
             raise ValueError("supported_variants must not contain duplicates")
         return self
+
+
+class AssignmentBinding(BaseModel):
+    """Immutable flag assignment binding for a Flagsmith-assigned experiment.
+
+    The binding references an experiment flag by safe opaque values only. It
+    never carries environment credentials or SDK secrets; those belong to the
+    Flagsmith provider adapter, which is not part of this milestone.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    flag_name: str = Field(min_length=1)
+    environment_ref: str = Field(min_length=1)
+    identity_attribute: str = Field(default="experiment_id", min_length=1)
 
 
 class FlagAssignment(BaseModel):

@@ -29,11 +29,18 @@ from ..experiment.models import (
     ExperimentConfig,
     ExperimentManifest,
     ExperimentResult,
+    PreparedExperiment,
     StrategyAggregate,
 )
 from ..experiment.runner import ExperimentRunner
 from ..exports import ExperimentExport, build_export, export_to_json
-from ..schemas import EnforcementStrategy
+from ..integrations.flagsmith import (
+    AssignmentRequest,
+    AssignmentResolutionError,
+    AssignmentResolver,
+)
+from ..integrations.flagsmith.models import compute_environment_fingerprint
+from ..schemas import EnforcementStrategy, ExperimentMode
 from ..persistence.models import (
     ConditionState,
     ExperimentProgress,
@@ -53,6 +60,7 @@ from ..persistence.retrieval import (
 )
 from ..persistence.repository import (
     ClaimConflictError,
+    DuplicateAssignmentError,
     ExperimentRepository,
     InvalidTransitionError,
 )
@@ -175,10 +183,14 @@ class ExperimentService:
     """Create and execute persisted experiments using explicit dependencies."""
 
     def __init__(
-        self, runner: ExperimentRunner, repository: ExperimentRepository
+        self,
+        runner: ExperimentRunner,
+        repository: ExperimentRepository,
+        resolver: AssignmentResolver | None = None,
     ) -> None:
         self._runner = runner
         self._repository = repository
+        self._resolver = resolver
 
     @property
     def runner(self) -> ExperimentRunner:
@@ -187,6 +199,10 @@ class ExperimentService:
     @property
     def repository(self) -> ExperimentRepository:
         return self._repository
+
+    @property
+    def resolver(self) -> AssignmentResolver | None:
+        return self._resolver
 
     def create_experiment(
         self, config: ExperimentConfig | Mapping[str, Any]
@@ -546,7 +562,14 @@ class ExperimentService:
                 "only a CREATED experiment can be run"
             )
 
-        prepared = self._runner.prepare(record.config)
+        if record.config.mode is ExperimentMode.FLAGSMITH_ASSIGNED:
+            prepared = self._guarded(
+                experiment_id,
+                "assignment resolution failed",
+                lambda: self._resolve_prepared(record.config),
+            )
+        else:
+            prepared = self._runner.prepare(record.config)
         try:
             self._repository.start_experiment(
                 experiment_id, prepared.matrix, prepared.manifest
@@ -616,6 +639,73 @@ class ExperimentService:
             lambda: self._repository.mark_experiment_completed(experiment_id),
         )
         return result
+
+    def _resolve_prepared(self, config: ExperimentConfig) -> PreparedExperiment:
+        """Resolve, persist, validate and prepare a Flagsmith-assigned experiment.
+
+        The assignment is resolved from the configured binding, persisted with
+        the write-once repository primitive, and re-read so the effective
+        execution configuration derives from the authoritative persisted
+        assignment. A losing concurrent start rereads the persisted snapshot
+        after a persistence conflict and never uses the newly resolved
+        conflicting assignment. The original submitted configuration is not
+        mutated; the effective configuration carries exactly one strategy.
+        """
+
+        if self._resolver is None:
+            raise AssignmentResolutionError(
+                "flagsmith_assigned experiments require an injected assignment resolver"
+            )
+        binding = config.assignment_binding
+        if binding is None:
+            raise InvalidExperimentStateError(
+                "flagsmith_assigned experiments require an assignment binding"
+            )
+        request = AssignmentRequest(
+            experiment_id=config.experiment_id,
+            flag_name=binding.flag_name,
+            environment_ref=binding.environment_ref,
+            identity_attribute=binding.identity_attribute,
+            supported_variants=tuple(config.strategies),
+        )
+        assignment = self._resolver.resolve(request)
+        try:
+            self._repository.store_assignment(config.experiment_id, assignment)
+        except DuplicateAssignmentError:
+            # Lost a concurrent start race: reread the authoritative snapshot.
+            # The newly resolved conflicting assignment is never used.
+            pass
+        authoritative = self._repository.get_assignment(config.experiment_id)
+        if authoritative is None:
+            raise AssignmentResolutionError(
+                "assignment was not persisted for the experiment"
+            )
+        if authoritative.flag_name != binding.flag_name:
+            raise InvalidExperimentStateError(
+                "authoritative assignment flag does not match the submitted binding"
+            )
+        if authoritative.environment_fingerprint != compute_environment_fingerprint(
+            binding.environment_ref
+        ):
+            raise InvalidExperimentStateError(
+                "authoritative assignment environment does not match the submitted binding"
+            )
+        if authoritative.identity_key != request.experiment_id:
+            raise InvalidExperimentStateError(
+                "authoritative assignment identity does not match the submitted configuration"
+            )
+        if authoritative.variant not in config.strategies:
+            raise InvalidExperimentStateError(
+                "assigned strategy violates the experiment strategy constraints"
+            )
+        effective_config = ExperimentConfig(
+            experiment_id=config.experiment_id,
+            scenario_ids=config.scenario_ids,
+            agent_profile_names=config.agent_profile_names,
+            strategies=[authoritative.variant],
+            repetitions=config.repetitions,
+        )
+        return self._runner.prepare(effective_config)
 
     @staticmethod
     def _outcome_matches_condition(outcome: ConditionOutcome, condition: Any) -> bool:

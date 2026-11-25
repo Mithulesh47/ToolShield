@@ -7,6 +7,7 @@ module so the rest of ToolShield never depends on it.
 """
 
 from .models import (
+    AssignmentBinding,
     AssignmentRequest,
     AssignmentSource,
     FlagAssignment,
@@ -22,6 +23,7 @@ from .resolver import AssignmentResolver
 from .local import LocalAssignmentResolver
 
 __all__ = [
+    "AssignmentBinding",
     "AssignmentRequest",
     "AssignmentResolver",
     "AssignmentSource",

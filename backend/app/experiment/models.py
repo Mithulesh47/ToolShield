@@ -24,7 +24,8 @@ from pydantic import (
 from ..agent.models import SimulationResult, SimulationTask
 from ..analysis.models import GoalCheckResult, SessionMetrics
 from ..classifier.models import BehaviorClassification
-from ..schemas import EnforcementStrategy
+from ..integrations.flagsmith.models import AssignmentBinding
+from ..schemas import EnforcementStrategy, ExperimentMode
 
 __all__ = [
     "AGENT_PROFILE_NAMES",
@@ -69,6 +70,11 @@ class ExperimentConfig(BaseModel):
 
     The experiment varies enforcement strategies only; scenarios, agent
     profiles, and task definitions stay fixed across strategies.
+
+    ``mode`` selects the operating mode. ``CONTROLLED`` (the default) preserves
+    the historical strategy-matrix behaviour. ``FLAGSMITH_ASSIGNED`` executes a
+    single strategy chosen by the authoritative persisted flag assignment; the
+    submitted ``strategies`` list then acts as the allowed-strategy constraint.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -78,6 +84,8 @@ class ExperimentConfig(BaseModel):
     agent_profile_names: list[str] = Field(default_factory=list)
     strategies: list[EnforcementStrategy] = Field(default_factory=list)
     repetitions: int = Field(default=1, ge=1)
+    mode: ExperimentMode = ExperimentMode.CONTROLLED
+    assignment_binding: AssignmentBinding | None = None
 
     @model_validator(mode="after")
     def _validate_selections(self) -> "ExperimentConfig":
@@ -117,6 +125,22 @@ class ExperimentConfig(BaseModel):
             raise ValueError("at least one enforcement strategy must be selected")
         if len(set(self.strategies)) != len(self.strategies):
             raise ValueError("strategies must not contain duplicates")
+
+        if self.mode is ExperimentMode.FLAGSMITH_ASSIGNED:
+            if self.assignment_binding is None:
+                raise ValueError(
+                    "flagsmith_assigned mode requires an assignment_binding"
+                )
+            binding = self.assignment_binding
+            if (
+                not binding.flag_name.strip()
+                or not binding.environment_ref.strip()
+                or not binding.identity_attribute.strip()
+            ):
+                raise ValueError(
+                    "assignment_binding requires flag_name, environment_ref and "
+                    "identity_attribute"
+                )
         return self
 
 

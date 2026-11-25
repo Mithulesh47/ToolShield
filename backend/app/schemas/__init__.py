@@ -6,6 +6,7 @@ contracts from here so the interfaces stay in one place.
 
 from .enums import (
     EnforcementStrategy,
+    ExperimentMode,
     FollowUpType,
     GatewayDecision,
     SessionOutcome,
@@ -18,6 +19,7 @@ from .tool import DataItem, ToolProposal, ToolResult
 __all__ = [
     # Enums
     "EnforcementStrategy",
+    "ExperimentMode",
     "FollowUpType",
     "GatewayDecision",
     "SessionOutcome",
