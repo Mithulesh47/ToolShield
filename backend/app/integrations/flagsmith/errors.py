@@ -15,6 +15,10 @@ class AssignmentResolutionError(Exception):
         self.detail = detail
 
 
+class AssignmentConfigurationError(AssignmentResolutionError):
+    """Provider configuration is missing or invalid."""
+
+
 class MissingAssignmentError(AssignmentResolutionError):
     """The resolver returned no assignment for the requested flag/identity."""
 

@@ -12,8 +12,10 @@ from .models import (
     AssignmentSource,
     FlagAssignment,
     compute_assignment_fingerprint,
+    compute_environment_fingerprint,
 )
 from .errors import (
+    AssignmentConfigurationError,
     AssignmentResolutionError,
     InvalidAssignmentError,
     MissingAssignmentError,
@@ -21,17 +23,29 @@ from .errors import (
 )
 from .resolver import AssignmentResolver
 from .local import LocalAssignmentResolver
+from .adapter import FlagsmithAssignmentResolver
+from .config import (
+    AssignmentResolverKind,
+    FlagsmithProviderConfig,
+    build_assignment_resolver,
+)
 
 __all__ = [
     "AssignmentBinding",
+    "AssignmentConfigurationError",
     "AssignmentRequest",
     "AssignmentResolver",
+    "AssignmentResolverKind",
     "AssignmentSource",
     "AssignmentResolutionError",
     "FlagAssignment",
+    "FlagsmithAssignmentResolver",
+    "FlagsmithProviderConfig",
     "InvalidAssignmentError",
     "LocalAssignmentResolver",
     "MissingAssignmentError",
     "UnknownVariantError",
+    "build_assignment_resolver",
     "compute_assignment_fingerprint",
+    "compute_environment_fingerprint",
 ]

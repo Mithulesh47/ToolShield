@@ -2,3 +2,6 @@
 # Python 3.12; sqlite3 is provided by the standard library.
 pydantic==2.14.4
 pytest==9.2.0
+# Official Flagsmith Python SDK (server-side, remote evaluation only).
+# Imported lazily by backend/app/integrations/flagsmith/adapter.py.
+flagsmith==6.7.0
