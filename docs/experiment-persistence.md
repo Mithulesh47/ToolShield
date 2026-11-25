@@ -17,8 +17,9 @@ queues, automatic resume or data repair.
 - **Hybrid storage**: normalized scalar columns for identity, status,
   timestamps, counters and filter fields; canonical JSON strings for immutable
   Pydantic payloads (config, manifest, condition outcome, aggregate).
-- Schema version 1 is recorded in `PRAGMA user_version` and in each experiment
-  row. Initialization is idempotent; unsupported versions fail clearly.
+- Schema version 2 is recorded in `PRAGMA user_version` and in each experiment
+  row. Initialization is idempotent; version 1 databases migrate
+  non-destructively and unsupported versions fail clearly.
 - Multi-statement operations use `BEGIN IMMEDIATE`; single reads use per-operation
   connections. Foreign keys are enabled per connection. WAL is enabled where
   supported.
@@ -61,6 +62,10 @@ only stores their serialized results.
 - `ExperimentService.get_experiment_detail(experiment_id)` returns
   `ExperimentDetail` with ordered conditions, aggregates, `Completeness`,
   warnings and typed outcomes/aggregates where available.
+- `ExperimentDetail.assignment` exposes the persisted authoritative
+  `FlagAssignment` provenance (flag, variant, source, environment fingerprint,
+  identity key, fingerprint, resolver version, resolution timestamp). It is
+  `None` for controlled experiments and is never re-resolved during retrieval.
 - `ExperimentRepository.get_experiment_snapshot()` reads experiment, conditions
   and aggregates in one SQLite read transaction.
 - JSON payloads are validated with the original domain models. Invalid JSON
@@ -82,7 +87,12 @@ error, not the full `ConditionOutcome`.
 Integrity validation checks config/manifest validity and strategy agreement,
 matrix size and duplicate identities, outcome identity and state compatibility,
 aggregate coverage and unexpected strategies, and nonterminal conditions in a
-`COMPLETED` experiment. Failures produce stable warnings and fail closed.
+`COMPLETED` experiment. For `FLAGSMITH_ASSIGNED` experiments the effective
+execution strategy is the authoritative persisted assignment, so matrix and
+aggregate expectations are derived from that single assigned strategy rather
+than the submitted allowed-strategy list. Assignment flag, environment,
+identity and strategy consistency are validated read-only. Failures produce
+stable warnings and fail closed.
 
 ## Export
 
@@ -94,10 +104,25 @@ aggregate coverage and unexpected strategies, and nonterminal conditions in a
 - Export is built exclusively from retrieval data. `to_result()` is consulted
   only for the `result_reconstructable` flag; reconstructed results are never
   serialized.
-- Schema: `export_schema_version`, experiment identity/status/timestamps,
-  config, manifest, error category, progress, ordered conditions (state,
-  error category, `outcome_available`, optional safe outcome summary),
-  available numeric aggregates, completeness, warnings and reconstruction flag.
+- Schema: `export_schema_version` (currently `2`), experiment identity/status/
+  timestamps, config, optional assignment provenance, manifest, error category,
+  progress, ordered conditions (state, error category, `outcome_available`,
+  optional safe outcome summary), available numeric aggregates, completeness,
+  warnings and reconstruction flag.
+- Schema v2 adds the optional `assignment` object. Schema v1 payloads remain
+  readable because the field is optional; they are never silently upgraded or
+  reinterpreted.
+
+### Assignment provenance
+
+Exported assignment metadata is the persisted authoritative snapshot, never a
+fresh resolution: flag name, variant, source, environment fingerprint, identity
+key, assignment fingerprint, resolver version and resolution timestamp. No
+credentials, SDK objects or raw provider responses are exported. The flag name
+is accepted only when it matches the experiment binding, the identity key only
+when it matches the verified experiment identity, fingerprints only when they
+are well-formed SHA-256 digests, and resolver versions only when they are one of
+the allowlisted project versions (``local:1`` or ``flagsmith:1``).
 
 ### Redaction policy
 
@@ -149,8 +174,13 @@ Finding codes are derived from retrieval warnings, for example:
 `matrix_not_persisted`, `matrix_size_mismatch`, `duplicate_condition_identity`,
 `condition_outcome_identity_mismatch`, `condition_outcome_state_mismatch`,
 `invalid_aggregate_json`, `aggregates_missing`, `unexpected_aggregates`,
-`completed_with_nonterminal_conditions`. Lifecycle checks add
-`running_with_terminal_conditions`, `failed_with_partial_data`,
+`completed_with_nonterminal_conditions`. Assignment integrity adds
+`assignment_missing`, `assignment_binding_missing`,
+`invalid_assignment_json`, `assignment_flag_mismatch`,
+`assignment_environment_mismatch`, `assignment_identity_mismatch`,
+`assignment_strategy_mismatch`, `condition_strategy_mismatch` and the
+non-blocking `unexpected_assignment` for controlled experiments. Lifecycle
+checks add `running_with_terminal_conditions`, `failed_with_partial_data`,
 `reconstruction_flag_mismatch` and `aggregate_finality_inconsistent`.
 
 Reconciliation is strictly read-only: no simulation, no state transitions, no

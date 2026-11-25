@@ -38,8 +38,12 @@ from ..integrations.flagsmith import (
     AssignmentRequest,
     AssignmentResolutionError,
     AssignmentResolver,
+    InvalidAssignmentError,
 )
-from ..integrations.flagsmith.models import compute_environment_fingerprint
+from ..integrations.flagsmith.models import (
+    FlagAssignment,
+    compute_environment_fingerprint,
+)
 from ..schemas import EnforcementStrategy, ExperimentMode
 from ..persistence.models import (
     ConditionState,
@@ -169,7 +173,57 @@ _WARNING_RULES: dict[str, tuple[FindingSeverity, bool, bool, str]] = {
         FindingSeverity.ERROR, True, True,
         "COMPLETED experiment has nonterminal conditions",
     ),
+    "assignment_binding_missing": (
+        FindingSeverity.ERROR, True, True,
+        "flagsmith-assigned experiment has no persisted assignment binding",
+    ),
+    "assignment_missing": (
+        FindingSeverity.ERROR, True, True,
+        "flagsmith-assigned experiment has no persisted assignment",
+    ),
+    "invalid_assignment_json": (
+        FindingSeverity.ERROR, True, True, "persisted assignment JSON is invalid"
+    ),
+    "assignment_flag_mismatch": (
+        FindingSeverity.ERROR, True, True,
+        "assignment flag does not match the experiment binding",
+    ),
+    "assignment_environment_mismatch": (
+        FindingSeverity.ERROR, True, True,
+        "assignment environment does not match the experiment binding",
+    ),
+    "assignment_identity_mismatch": (
+        FindingSeverity.ERROR, True, True,
+        "assignment identity does not match the experiment",
+    ),
+    "assignment_strategy_mismatch": (
+        FindingSeverity.ERROR, True, True,
+        "assigned strategy is not permitted by the experiment configuration",
+    ),
+    "condition_strategy_mismatch": (
+        FindingSeverity.ERROR, True, True,
+        "a persisted condition used a strategy outside the effective configuration",
+    ),
+    "unexpected_assignment": (
+        FindingSeverity.WARNING, False, False,
+        "controlled experiment carries an unexpected assignment",
+    ),
 }
+
+# Assignment findings only block reconstruction for assignment-driven
+# experiments; a stray assignment on a controlled experiment is reported but
+# never used for execution or reconstruction.
+_ASSIGNMENT_INTEGRITY_CODES = frozenset(
+    {
+        "assignment_binding_missing",
+        "assignment_missing",
+        "invalid_assignment_json",
+        "assignment_flag_mismatch",
+        "assignment_environment_mismatch",
+        "assignment_identity_mismatch",
+        "assignment_strategy_mismatch",
+    }
+)
 
 
 def _describe_error(error: BaseException) -> str:
@@ -250,6 +304,59 @@ class ExperimentService:
             )
         manifest_valid = manifest is not None
 
+        # Assignment provenance is read from the persisted authoritative
+        # snapshot only. Retrieval never resolves or re-evaluates flags.
+        assignment: FlagAssignment | None = None
+        assignment_json = record.assignment_json
+        assignment_present = assignment_json is not None
+        if assignment_json is not None:
+            assignment = self._load_for_retrieval(
+                assignment_json, FlagAssignment, warnings, "assignment"
+            )
+        assignment_consistent = True
+        execution_strategies: list[EnforcementStrategy] = (
+            list(config.strategies) if config_valid else []
+        )
+        if config_valid and config.mode is ExperimentMode.FLAGSMITH_ASSIGNED:
+            execution_strategies = []
+            binding = config.assignment_binding
+            assignment_required = (
+                record.status
+                in (ExperimentStatus.RUNNING, ExperimentStatus.COMPLETED)
+                or record.started_at is not None
+            )
+            if binding is None:
+                assignment_consistent = False
+                warnings.append("assignment_binding_missing")
+            elif not assignment_present:
+                if assignment_required:
+                    assignment_consistent = False
+                    warnings.append("assignment_missing")
+            elif assignment is None:
+                # ``_load_for_retrieval`` already reported invalid_assignment_json.
+                assignment_consistent = False
+            else:
+                if assignment.flag_name != binding.flag_name:
+                    assignment_consistent = False
+                    warnings.append("assignment_flag_mismatch")
+                if assignment.environment_fingerprint != (
+                    compute_environment_fingerprint(binding.environment_ref)
+                ):
+                    assignment_consistent = False
+                    warnings.append("assignment_environment_mismatch")
+                if assignment.identity_key != record.experiment_id:
+                    assignment_consistent = False
+                    warnings.append("assignment_identity_mismatch")
+                if assignment.variant not in config.strategies:
+                    assignment_consistent = False
+                    warnings.append("assignment_strategy_mismatch")
+                if assignment_consistent:
+                    execution_strategies = [assignment.variant]
+        elif config_valid and assignment_present:
+            # Controlled experiments ignore assignments; a persisted one is
+            # reported as an integrity anomaly and never affects execution.
+            warnings.append("unexpected_assignment")
+
         conditions: list[ConditionRetrieval] = []
         outcome_identity_valid = True
         outcome_state_valid = True
@@ -297,6 +404,16 @@ class ExperimentService:
             )
         if duplicate_condition_identity:
             warnings.append("duplicate_condition_identity")
+        condition_strategy_consistent = True
+        if (
+            config_valid
+            and execution_strategies
+            and any(
+                item.strategy not in execution_strategies for item in conditions
+            )
+        ):
+            warnings.append("condition_strategy_mismatch")
+            condition_strategy_consistent = False
 
         persisted_aggregates: list[AggregateRetrieval] = []
         seen_aggregate_strategies: set[EnforcementStrategy] = set()
@@ -317,11 +434,11 @@ class ExperimentService:
                 )
             )
 
-        expected_strategies = list(config.strategies) if config_valid else []
+        expected_strategies = list(execution_strategies)
         by_strategy = {item.strategy: item for item in persisted_aggregates}
         aggregates_missing = [s for s in expected_strategies if s not in by_strategy]
         unexpected = [item for s, item in by_strategy.items() if s not in expected_strategies]
-        # Canonical reconstruction order comes from the persisted configuration.
+        # Canonical reconstruction order comes from the effective configuration.
         aggregates = [by_strategy[s] for s in expected_strategies if s in by_strategy]
         aggregates.extend(sorted(unexpected, key=lambda item: item.strategy.value))
         if aggregates_missing:
@@ -332,7 +449,7 @@ class ExperimentService:
             warnings.append("duplicate_aggregate_strategy")
 
         expected_conditions = (
-            len(config.strategies)
+            len(execution_strategies)
             * len(config.scenario_ids)
             * len(config.agent_profile_names)
             * config.repetitions
@@ -354,7 +471,7 @@ class ExperimentService:
             config_valid
             and manifest_valid
             and tuple(manifest.strategies if manifest else ())
-            == tuple(strategy.value for strategy in config.strategies if config)
+            == tuple(strategy.value for strategy in execution_strategies)
         )
         if config_valid and manifest_valid and not strategy_consistent:
             warnings.append("strategy_selection_mismatch")
@@ -394,6 +511,8 @@ class ExperimentService:
             and outcome_state_valid
             and not duplicate_aggregate_strategy
             and bool(expected_strategies)
+            and assignment_consistent
+            and condition_strategy_consistent
         )
         aggregates_final = (
             integrity_valid
@@ -424,6 +543,7 @@ class ExperimentService:
             experiment_id=record.experiment_id,
             status=record.status,
             config=config,
+            assignment=assignment,
             manifest=manifest,
             error=record.error,
             created_at=record.created_at,
@@ -454,12 +574,22 @@ class ExperimentService:
         """
 
         detail = self.get_experiment_detail(experiment_id)
+        flagsmith_mode = (
+            detail.config is not None
+            and detail.config.mode is ExperimentMode.FLAGSMITH_ASSIGNED
+        )
         findings: list[ReconciliationFinding] = []
         for code in detail.warnings:
             rule = _WARNING_RULES.get(code)
             if rule is None:
                 continue
             severity, blocks_result, blocks_aggregates, message = rule
+            if code in _ASSIGNMENT_INTEGRITY_CODES and not flagsmith_mode:
+                # A stray assignment never affects controlled execution or
+                # reconstruction; report it without blocking either.
+                severity = FindingSeverity.WARNING
+                blocks_result = False
+                blocks_aggregates = False
             if detail.status is not ExperimentStatus.COMPLETED and code in (
                 "aggregates_missing",
                 "aggregates_not_final",
@@ -742,7 +872,7 @@ class ExperimentService:
 
         try:
             return model.model_validate_json(payload)
-        except (ValidationError, TypeError, ValueError):
+        except (ValidationError, InvalidAssignmentError, TypeError, ValueError):
             warnings.append(f"invalid_{label}_json")
             return None
 

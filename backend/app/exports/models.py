@@ -25,6 +25,7 @@ from ..experiment.models import (
     ExperimentConfig,
     ExperimentManifest,
 )
+from ..integrations.flagsmith.models import AssignmentSource, FlagAssignment
 from ..persistence.models import ConditionState, ExperimentProgress, ExperimentStatus
 from ..persistence.retrieval import Completeness, ExperimentDetail
 from ..schemas import EnforcementStrategy, GatewayDecision, SessionOutcome
@@ -33,6 +34,7 @@ from ..tools import TOOL_CLASSES
 __all__ = [
     "EXPORT_SCHEMA_VERSION",
     "ExportedAggregate",
+    "ExportedAssignment",
     "ExportedClassification",
     "ExportedCondition",
     "ExportedGoalCheck",
@@ -44,7 +46,9 @@ __all__ = [
     "export_to_json",
 ]
 
-EXPORT_SCHEMA_VERSION = "1"
+#: Export schema v2 adds optional assignment provenance. v1 payloads remain
+#: readable because the new field is optional and defaults to ``None``.
+EXPORT_SCHEMA_VERSION = "2"
 
 # Exact exception-class tokens that may cross the export boundary. No message
 # text, prefix or substring is ever exported.
@@ -110,7 +114,12 @@ _MANIFEST_LIMITATION_CODES = frozenset(
     }
 )
 _TOOL_NAMES = frozenset(cls.name for cls in TOOL_CLASSES)
-_GROUND_TRUTH_FINGERPRINT_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_SHA256_FINGERPRINT_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+#: Resolver versions are excluded from the canonical assignment fingerprint, so
+#: the export boundary must not leak arbitrary persisted strings. Only the
+#: resolver versions actually produced by this project are accepted; everything
+#: else is redacted to ``"unknown"``.
+_KNOWN_RESOLVER_VERSIONS = frozenset({"local:1", "flagsmith:1"})
 _TIMESTAMP_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
 )
@@ -380,6 +389,21 @@ class ExportedAggregate(BaseModel):
     outcome_counts_valid: bool = True
 
 
+class ExportedAssignment(BaseModel):
+    """Allowlisted assignment provenance; never credentials or SDK payloads."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    flag_name: str
+    variant: EnforcementStrategy
+    source: AssignmentSource
+    environment_fingerprint: str
+    identity_key: str
+    resolved_at: str | None = None
+    fingerprint: str
+    resolver_version: str
+
+
 class ExperimentExport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -387,6 +411,7 @@ class ExperimentExport(BaseModel):
     experiment_id: str | None
     status: ExperimentStatus
     config: ExperimentConfig | None = None
+    assignment: ExportedAssignment | None = None
     manifest: ExperimentManifest | None = None
     error: str | None = None
     created_at: str | None = None
@@ -578,6 +603,54 @@ def _export_config(
     )
 
 
+def _export_resolver_version(value: str) -> str:
+    """Export only a known, allowlisted resolver version.
+
+    Resolver versions are implementation details and are excluded from the
+    canonical assignment fingerprint, so this boundary must not leak arbitrary
+    persisted strings (e.g. planted tokens). Only versions produced by this
+    project are accepted; anything else is redacted to ``"unknown"``.
+    """
+
+    return value if value in _KNOWN_RESOLVER_VERSIONS else "unknown"
+
+
+def _export_assignment(
+    assignment: FlagAssignment | None,
+    *,
+    experiment_id: str,
+    config: ExperimentConfig | None,
+) -> ExportedAssignment | None:
+    """Map a persisted assignment onto the allowlisted export shape."""
+
+    if assignment is None:
+        return None
+    binding = config.assignment_binding if config is not None else None
+    expected_flag = binding.flag_name if binding is not None else None
+    return ExportedAssignment(
+        flag_name=(
+            assignment.flag_name
+            if expected_flag is not None and assignment.flag_name == expected_flag
+            else "redacted-flag"
+        ),
+        variant=assignment.variant,
+        source=assignment.source,
+        environment_fingerprint=(
+            assignment.environment_fingerprint
+            if _SHA256_FINGERPRINT_RE.fullmatch(assignment.environment_fingerprint)
+            else "unavailable"
+        ),
+        identity_key=_identifier(assignment.identity_key, experiment_id),
+        resolved_at=_export_timestamp(assignment.resolved_at),
+        fingerprint=(
+            assignment.fingerprint
+            if _SHA256_FINGERPRINT_RE.fullmatch(assignment.fingerprint)
+            else "unavailable"
+        ),
+        resolver_version=_export_resolver_version(assignment.resolver_version),
+    )
+
+
 def _export_manifest(manifest: ExperimentManifest | None) -> ExperimentManifest | None:
     if manifest is None:
         return None
@@ -590,7 +663,7 @@ def _export_manifest(manifest: ExperimentManifest | None) -> ExperimentManifest 
             "ground_truth_fingerprint": (
                 fingerprint
                 if fingerprint is not None
-                and _GROUND_TRUTH_FINGERPRINT_RE.fullmatch(fingerprint)
+                and _SHA256_FINGERPRINT_RE.fullmatch(fingerprint)
                 else None
             ),
             "pipeline_fingerprint": _export_pipeline_fingerprint(pipeline),
@@ -735,6 +808,9 @@ def build_export(detail: ExperimentDetail) -> ExperimentExport:
         experiment_id=exported_id,
         status=detail.status,
         config=_export_config(detail.config, experiment_id=exported_id),
+        assignment=_export_assignment(
+            detail.assignment, experiment_id=exported_id, config=detail.config
+        ),
         manifest=_export_manifest(detail.manifest),
         error=_export_error(detail.error),
         created_at=_export_timestamp(detail.created_at),

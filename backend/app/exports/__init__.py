@@ -3,6 +3,7 @@
 from .models import (
     EXPORT_SCHEMA_VERSION,
     ExportedAggregate,
+    ExportedAssignment,
     ExportedClassification,
     ExportedCondition,
     ExportedGoalCheck,
@@ -17,6 +18,7 @@ from .models import (
 __all__ = [
     "EXPORT_SCHEMA_VERSION",
     "ExportedAggregate",
+    "ExportedAssignment",
     "ExportedClassification",
     "ExportedCondition",
     "ExportedGoalCheck",

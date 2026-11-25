@@ -47,7 +47,7 @@ class TestCompletedExport:
 
         exported = service.export_experiment(config.experiment_id)
 
-        assert exported.export_schema_version == "1"
+        assert exported.export_schema_version == "2"
         assert exported.experiment_id == config.experiment_id
         assert exported.status == detail.status
         assert exported.config == detail.config

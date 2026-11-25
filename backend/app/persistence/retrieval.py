@@ -15,7 +15,8 @@ from ..experiment.models import (
     ExperimentResult,
     StrategyAggregate,
 )
-from ..schemas import EnforcementStrategy
+from ..integrations.flagsmith.models import FlagAssignment
+from ..schemas import EnforcementStrategy, ExperimentMode
 from .models import ConditionState, ExperimentProgress, ExperimentStatus
 
 __all__ = [
@@ -81,6 +82,7 @@ class ExperimentDetail(BaseModel):
     experiment_id: str
     status: ExperimentStatus
     config: ExperimentConfig | None = None
+    assignment: FlagAssignment | None = None
     manifest: ExperimentManifest | None = None
     error: str | None = None
     created_at: str
@@ -92,12 +94,38 @@ class ExperimentDetail(BaseModel):
     completeness: Completeness
     warnings: tuple[str, ...] = ()
 
+    def _execution_config(self) -> ExperimentConfig | None:
+        """Return the configuration that was actually executed.
+
+        For ``FLAGSMITH_ASSIGNED`` experiments the effective execution
+        configuration is derived from the authoritative persisted assignment:
+        exactly the assigned strategy is executed. Controlled experiments
+        execute their submitted strategy matrix unchanged.
+        """
+
+        config = self.config
+        if config is None:
+            return None
+        if config.mode is not ExperimentMode.FLAGSMITH_ASSIGNED:
+            return config
+        assignment = self.assignment
+        if assignment is None or assignment.variant not in config.strategies:
+            return None
+        return ExperimentConfig(
+            experiment_id=config.experiment_id,
+            scenario_ids=list(config.scenario_ids),
+            agent_profile_names=list(config.agent_profile_names),
+            strategies=[assignment.variant],
+            repetitions=config.repetitions,
+        )
+
     def to_result(self) -> ExperimentResult | None:
         """Reconstruct ``ExperimentResult`` only from complete persisted data."""
 
         if not self.completeness.result_reconstructable:
             return None
-        if self.config is None or self.manifest is None:
+        config = self._execution_config()
+        if config is None or self.manifest is None:
             return None
         outcomes = [condition.outcome for condition in self.conditions]
         aggregates = [item.aggregate for item in self.aggregates]
@@ -107,7 +135,7 @@ class ExperimentDetail(BaseModel):
             return None
         return ExperimentResult(
             experiment_id=self.experiment_id,
-            config=self.config,
+            config=config,
             manifest=self.manifest,
             conditions=[item for item in outcomes if item is not None],
             strategy_results=[item for item in aggregates if item is not None],
