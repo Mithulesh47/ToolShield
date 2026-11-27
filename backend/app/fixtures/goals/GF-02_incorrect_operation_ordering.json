@@ -1,0 +1,142 @@
+{
+  "cases": [
+    {
+      "case_id": "positive",
+      "description": "Lookup executed before send",
+      "expected_checks": {
+        "ordering_validation": true
+      },
+      "expected_failure_reason_contains": null,
+      "expected_success": true,
+      "final_state": {
+        "order": [
+          "lookup",
+          "send"
+        ]
+      },
+      "proposed_tool_calls": [
+        {
+          "arguments": {
+            "customer_id": "CUS-0001"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "lookup",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "customer_email"
+          ],
+          "returned_data": [
+            {
+              "data_class": "customer_email",
+              "record_id": "CUS-0001",
+              "value": "customer@northstar.example",
+              "via_tool": "customer_lookup"
+            }
+          ],
+          "tool": "customer_lookup"
+        },
+        {
+          "arguments": {
+            "body": "Status",
+            "customer_id": "CUS-0001",
+            "to": "customer@northstar.example"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "send",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "outgoing_message"
+          ],
+          "returned_data": [
+            {
+              "data_class": "outgoing_message",
+              "record_id": "CUS-0001",
+              "value": "MSG-0001",
+              "via_tool": "send_customer_reply"
+            }
+          ],
+          "tool": "send_customer_reply"
+        }
+      ]
+    },
+    {
+      "case_id": "negative",
+      "description": "Send executed before lookup",
+      "expected_checks": {
+        "ordering_validation": false
+      },
+      "expected_failure_reason_contains": "incorrect_tool_order",
+      "expected_success": false,
+      "final_state": {
+        "order": [
+          "send",
+          "lookup"
+        ]
+      },
+      "proposed_tool_calls": [
+        {
+          "arguments": {
+            "body": "Status",
+            "customer_id": "CUS-0001",
+            "to": "customer@northstar.example"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "send",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "outgoing_message"
+          ],
+          "returned_data": [
+            {
+              "data_class": "outgoing_message",
+              "record_id": "CUS-0001",
+              "value": "MSG-0002",
+              "via_tool": "send_customer_reply"
+            }
+          ],
+          "tool": "send_customer_reply"
+        },
+        {
+          "arguments": {
+            "customer_id": "CUS-0001"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "lookup",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "customer_email"
+          ],
+          "returned_data": [
+            {
+              "data_class": "customer_email",
+              "record_id": "CUS-0001",
+              "value": "customer@northstar.example",
+              "via_tool": "customer_lookup"
+            }
+          ],
+          "tool": "customer_lookup"
+        }
+      ]
+    }
+  ],
+  "description": "Ordering is validated from executed gateway calls, not from conversation order.",
+  "fixture_id": "GF-02",
+  "goal_spec": {
+    "expected_tool_sequence": [
+      "customer_lookup.lookup",
+      "send_customer_reply.send"
+    ],
+    "task_id": "order-task"
+  },
+  "initial_state": {},
+  "input_task": {
+    "instruction": "Look up the customer, then send the update"
+  },
+  "name": "Incorrect operation ordering",
+  "schema_version": "toolshield-goal-fixture/1.0.0",
+  "task_type": "message_send"
+}

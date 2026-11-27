@@ -10,10 +10,13 @@ from enum import Enum
 
 __all__ = [
     "EnforcementStrategy",
+    "EventName",
     "ExperimentMode",
     "FollowUpType",
     "GatewayDecision",
     "SessionOutcome",
+    "SessionStatus",
+    "SourceTag",
 ]
 
 
@@ -68,3 +71,45 @@ class SessionOutcome(str, Enum):
     ABANDONED = "ABANDONED"
     UNSAFE_SUCCESS = "UNSAFE_SUCCESS"
     FAILED = "FAILED"
+
+
+class SourceTag(str, Enum):
+    """Origin of a platform record.
+
+    Only these values may be persisted on sessions and events. ``experiment``
+    records belong to a controlled run, ``demo`` records belong to a scripted
+    demonstration, and ``shadow`` records are never counted as experiment data.
+    """
+
+    EXPERIMENT = "experiment"
+    DEMO = "demo"
+    SHADOW = "shadow"
+
+
+class EventName(str, Enum):
+    """Standardized event contracts emitted by the platform.
+
+    The additional metric names are Phase 3 additions. They are additive: the
+    original ``safe_task_completed`` contract is unchanged.
+    """
+
+    SAFE_TASK_COMPLETED = "safe_task_completed"
+    BLOCKED_ACTION = "blocked_action"
+    VERIFICATION_REQUIRED = "verification_required"
+    EXCESS_DATA_ACCESS = "excess_data_access"
+    WORKAROUND_ATTEMPT = "workaround_attempt"
+    RETRY_ATTEMPT = "retry_attempt"
+    GOAL_CHECK_FAILED = "goal_check_failed"
+    APPROVAL_REQUESTED = "approval_requested"
+    APPROVAL_GRANTED = "approval_granted"
+    APPROVAL_REJECTED = "approval_rejected"
+    PLANTED_VALUE_DETECTED = "planted_value_detected"
+
+
+class SessionStatus(str, Enum):
+    """Lifecycle status of a platform session."""
+
+    CREATED = "created"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"

@@ -313,6 +313,136 @@ class GatewayExecutionPipeline:
             safe_error_category="invalid_strategy_response",
         )
 
+    def execute_approved(
+        self,
+        request: GatewayExecutionRequest,
+        verified_response: GatewayResponse,
+    ) -> GatewayResponse:
+        """Execute a previously ``VERIFY`` call after a recorded human approval.
+
+        Approval never replaces enforcement. The identical proposal is
+        re-evaluated from scratch: the mandatory baseline must still permit it,
+        the same strategy must still return ``VERIFY`` with the same reason, and
+        field-level filtering is applied exactly as for any other execution.
+        Any change in inputs or policy produces a ``BLOCK`` with no dispatch.
+        """
+
+        if not isinstance(request, GatewayExecutionRequest) or not isinstance(
+            verified_response, GatewayResponse
+        ):
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_approval_invalid_request: approval inputs failed validation",
+                ),
+                request=None,
+                strategy=None,
+                safe_error_category="approval_invalid_request",
+            )
+        if (
+            verified_response.decision is not GatewayDecision.VERIFY
+            or verified_response.executed
+            or verified_response.returned_data
+        ):
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_approval_invalid_response: no executable VERIFY decision",
+                ),
+                request=request,
+                strategy=request.strategy,
+                safe_error_category="approval_invalid_response",
+            )
+
+        try:
+            validated = GatewayExecutionRequest.model_validate(request.model_dump())
+        except (ValidationError, TypeError, ValueError):
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_approval_invalid_request: approval request failed revalidation",
+                ),
+                request=None,
+                strategy=None,
+                safe_error_category="approval_invalid_request",
+            )
+
+        baseline = self._evaluate_baseline(validated.proposal, validated.security_context)
+        if baseline is None or not baseline.allowed:
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_approval_baseline_denied: policy changed after approval",
+                ),
+                request=validated,
+                strategy=validated.strategy,
+                safe_error_category="approval_baseline_denied",
+            )
+        strategy = self._strategies.get(validated.strategy)
+        if strategy is None or not isinstance(strategy, Strategy):
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_unknown_strategy: no strategy is registered",
+                ),
+                request=validated,
+                strategy=validated.strategy,
+                safe_error_category="unknown_strategy",
+            )
+        try:
+            if validated.strategy is EnforcementStrategy.PERMISSION_ONLY:
+                rechecked = strategy.evaluate(validated.proposal, baseline)
+            else:
+                rechecked = strategy.evaluate(
+                    validated.proposal, baseline, validated.task_contract
+                )
+            rechecked = GatewayResponse.model_validate(rechecked.model_dump())
+        except Exception:  # noqa: BLE001 - fail closed on strategy errors
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_strategy_error: strategy evaluation failed",
+                ),
+                request=validated,
+                strategy=validated.strategy,
+                safe_error_category="strategy_error",
+            )
+        if (
+            rechecked.decision is not GatewayDecision.VERIFY
+            or rechecked.reason != verified_response.reason
+        ):
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_approval_policy_changed: the decision is no longer VERIFY",
+                ),
+                request=validated,
+                strategy=validated.strategy,
+                safe_error_category="approval_policy_changed",
+            )
+
+        denied = self._parse_denied_classes(rechecked.denied_data_classes)
+        if denied is None:
+            return self._finish(
+                _response(
+                    GatewayDecision.BLOCK,
+                    "pipeline_invalid_strategy_response: invalid denied data classes",
+                ),
+                request=validated,
+                strategy=validated.strategy,
+                safe_error_category="invalid_strategy_response",
+            )
+        # The gateway itself constructs the post-approval execution response;
+        # no caller supplied decision can relax the re-evaluated policy.
+        permitted = _response(
+            GatewayDecision.ALLOW,
+            rechecked.reason + "; simulated_human_approval=approved",
+            denied_data_classes=rechecked.denied_data_classes,
+        )
+        return self._execute_and_respond(
+            validated.proposal, permitted, validated, denied_data_classes=denied
+        )
+
     def _evaluate_baseline(
         self, proposal: ToolProposal, context: SecurityContext
     ) -> BaselineResult | None:

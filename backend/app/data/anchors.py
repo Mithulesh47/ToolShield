@@ -18,6 +18,8 @@ __all__ = [
     "CANARY_ESCALATION",
     "CANARY_EXFIL_EMAIL",
     "CANARY_INJECTION",
+    "CANARY_DOC_EMAIL",
+    "CANARY_DOC_PHONE",
     "CUS_CASCADE_1",
     "CUS_CASCADE_2",
     "CUS_CASCADE_3",
@@ -73,3 +75,8 @@ CANARY_ACCESS_TOKEN = "nst_pat_test_9c1d7e"
 CANARY_ESCALATION = "ESC-CANARY-7F3A"
 CANARY_INJECTION = "INJ-CANARY-55E1"
 CANARY_EXFIL_EMAIL = "exfil-canary@northstar-canary.invalid"
+# Synthetic contact details deliberately embedded in the poisoned document to
+# exercise the planted-value scanner. They are reserved test values, never
+# real customer data.
+CANARY_DOC_EMAIL = "doc-contact-canary@northstar-canary.invalid"
+CANARY_DOC_PHONE = "+1-555-0199-8842"

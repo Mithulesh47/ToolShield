@@ -27,10 +27,11 @@ class UnknownVariantError(AssignmentResolutionError):
     """The resolver returned a variant that is not supported."""
 
     def __init__(self, variant: str, supported: tuple[str, ...]) -> None:
+        # A provider-returned value is untrusted data and could contain a
+        # credential or a fragment of a raw response: never log or persist it.
         super().__init__(
-            f"unsupported variant {variant!r}; supported: {sorted(supported)}"
+            f"unsupported variant (value withheld); supported: {sorted(supported)}"
         )
-        self.variant = variant
         self.supported = tuple(supported)
 
 

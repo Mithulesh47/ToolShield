@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import sys
 from pathlib import Path
 
@@ -13,6 +15,21 @@ if str(REPO_ROOT) not in sys.path:
 
 from backend.app.data import DatasetConfig, build_dataset  # noqa: E402
 from backend.app.tools import build_registry  # noqa: E402
+
+
+def pytest_pyfunc_call(pyfuncitem):
+    """Run coroutine tests without requiring an external pytest plugin."""
+
+    testfunction = pyfuncitem.obj
+    if not inspect.iscoroutinefunction(testfunction):
+        return None
+    kwargs = {
+        name: pyfuncitem.funcargs[name]
+        for name in pyfuncitem._fixtureinfo.argnames
+        if name in pyfuncitem.funcargs
+    }
+    asyncio.run(testfunction(**kwargs))
+    return True
 
 
 @pytest.fixture(scope="session")

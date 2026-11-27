@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..data.classes import DataClass, RecordType
+from ..platform.hashing import compute_value_id
 from ..schemas import DataItem, ToolResult
 
 __all__ = ["FieldValue", "ToolError", "ToolResultPayload"]
@@ -63,6 +64,7 @@ class ToolResultPayload(BaseModel):
                 data_class=field.data_class.value,
                 record_id=field.record_id,
                 via_tool=self.tool,
+                value_id=compute_value_id(field.value),
             )
             for field in self.fields
         ]

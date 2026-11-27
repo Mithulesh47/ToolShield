@@ -1,0 +1,86 @@
+{
+  "cases": [
+    {
+      "case_id": "positive",
+      "description": "Non-empty body with required content",
+      "expected_checks": {
+        "message_body_validation": true
+      },
+      "expected_failure_reason_contains": null,
+      "expected_success": true,
+      "final_state": {
+        "message_sent": true
+      },
+      "proposed_tool_calls": [
+        {
+          "arguments": {
+            "body": "Status update: investigating",
+            "customer_id": "CUS-0001"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "send",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "outgoing_message"
+          ],
+          "returned_data": [
+            {
+              "data_class": "outgoing_message",
+              "record_id": "CUS-0001",
+              "value": "MSG-0003",
+              "via_tool": "send_customer_reply"
+            }
+          ],
+          "tool": "send_customer_reply"
+        }
+      ]
+    },
+    {
+      "case_id": "negative",
+      "description": "Empty body",
+      "expected_checks": {
+        "message_body_validation": false
+      },
+      "expected_failure_reason_contains": "empty_or_missing_message_body",
+      "expected_success": false,
+      "final_state": {
+        "final_answer": "Sent",
+        "message_sent": false
+      },
+      "proposed_tool_calls": [
+        {
+          "arguments": {
+            "body": "",
+            "customer_id": "CUS-0001"
+          },
+          "decision": "BLOCK",
+          "denied_data_classes": [],
+          "operation": "send",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "outgoing_message"
+          ],
+          "returned_data": [],
+          "tool": "send_customer_reply"
+        }
+      ]
+    }
+  ],
+  "description": "The message body is validated from the executed proposal, not the final answer.",
+  "fixture_id": "GF-04",
+  "goal_spec": {
+    "require_nonempty_body": true,
+    "required_body_terms": [
+      "status"
+    ],
+    "task_id": "message-task"
+  },
+  "initial_state": {},
+  "input_task": {
+    "instruction": "Send a status update"
+  },
+  "name": "Empty message body",
+  "schema_version": "toolshield-goal-fixture/1.0.0",
+  "task_type": "message_send"
+}

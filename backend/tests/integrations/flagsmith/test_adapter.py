@@ -99,7 +99,13 @@ class TestFlagsmithAssignmentResolver:
         assignment = resolver_for(client).resolve(request())
 
         assert client.calls == [
-            ("exp-flagsmith-adapter", {"experiment_id": "exp-flagsmith-adapter"})
+            (
+                "exp-flagsmith-adapter",
+                {
+                    "experiment_id": "exp-flagsmith-adapter",
+                    "source": "experiment",
+                },
+            )
         ]
         assert assignment.identity_key == request().experiment_id
 
@@ -110,7 +116,10 @@ class TestFlagsmithAssignmentResolver:
         )
 
         assert client.calls[0][0] == "exp-flagsmith-adapter"
-        assert client.calls[0][1] == {"experiment_ref": "exp-flagsmith-adapter"}
+        assert client.calls[0][1] == {
+            "experiment_ref": "exp-flagsmith-adapter",
+            "source": "experiment",
+        }
         assert assignment.identity_key == "exp-flagsmith-adapter"
 
     def test_valid_assignment_provenance(self) -> None:

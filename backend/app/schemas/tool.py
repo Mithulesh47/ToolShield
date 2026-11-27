@@ -30,6 +30,9 @@ class DataItem(BaseModel):
     data_class: str = Field(min_length=1)
     record_id: str = Field(min_length=1)
     via_tool: str = Field(min_length=1)
+    #: Deterministic SHA-256 identifier for ``value``. Optional so existing
+    #: callers and stored payloads remain valid; tool results populate it.
+    value_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class ToolResult(BaseModel):

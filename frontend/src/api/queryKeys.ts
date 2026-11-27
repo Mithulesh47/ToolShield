@@ -1,0 +1,30 @@
+import type { SessionFilters } from '@/types/filters';
+
+export const queryKeys = {
+  health: ['health'] as const,
+  dashboardOverview: ['dashboard', 'overview'] as const,
+  dashboardExperiments: ['dashboard', 'experiments'] as const,
+  providerState: ['dashboard', 'flagsmith', 'provider-state'] as const,
+  shadowEvaluation: ['dashboard', 'shadow-evaluation'] as const,
+  shadowEvaluations: (sessionId?: string) =>
+    ['shadow-evaluations', sessionId ?? 'all'] as const,
+  shadowEvaluationDetail: (id: string) => ['shadow-evaluation', id] as const,
+  results: (experimentId: string | undefined) => ['results', experimentId] as const,
+  outcomes: (experimentId: string | undefined) => ['outcomes', experimentId] as const,
+  comparison: (experimentId: string | undefined) => ['comparison', experimentId] as const,
+  analytics: (experimentId: string | undefined) => ['analytics', experimentId] as const,
+  experimentRuns: ['experiment-runs'] as const,
+  sessions: (filters: SessionFilters) => ['sessions', filters] as const,
+  sessionCount: (filters: SessionFilters) => ['sessions', 'count', filters] as const,
+  sessionDetail: (sessionId: string) => ['session', sessionId] as const,
+  rollouts: (experimentId?: string) => ['rollouts', experimentId ?? 'all'] as const,
+  rollout: (rolloutId: string) => ['rollout', rolloutId] as const,
+  rolloutHistory: (rolloutId: string) => ['rollout', rolloutId, 'history'] as const,
+  assignments: ['assignments'] as const,
+  outbox: ['events', 'outbox'] as const,
+  redTeamScenarios: ['red-team', 'scenarios'] as const,
+  redTeamRuns: ['red-team', 'runs'] as const,
+  redTeamResults: (runId?: string | null) => ['red-team', 'results', runId ?? 'all'] as const,
+  blockAdaptDemo: ['demos', 'block-adapt'] as const,
+  predefinedContracts: ['task-contracts', 'predefined'] as const,
+};

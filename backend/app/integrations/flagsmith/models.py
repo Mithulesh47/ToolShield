@@ -14,7 +14,7 @@ from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ...schemas import EnforcementStrategy
+from ...schemas import EnforcementStrategy, SourceTag
 from .errors import InvalidAssignmentError
 
 #: Accepted fingerprint prefix and hex length for environment references and
@@ -59,6 +59,10 @@ class AssignmentRequest(BaseModel):
     flag_name: str
     environment_ref: str
     identity_attribute: str = "experiment_id"
+    #: Record source sent as the ``source`` trait on the Flagsmith identity.
+    #: It is separate from ``FlagAssignment.source`` (local/flagsmith resolver
+    #: provenance) and from the shared ``SourceTag`` contract only by name.
+    source: SourceTag = SourceTag.EXPERIMENT
     supported_variants: tuple[EnforcementStrategy, ...]
 
     @field_validator(
@@ -77,6 +81,8 @@ class AssignmentRequest(BaseModel):
             raise ValueError("supported_variants must not be empty")
         if len(set(variants)) != len(variants):
             raise ValueError("supported_variants must not contain duplicates")
+        if self.identity_attribute == "source":
+            raise ValueError("identity_attribute must not be 'source'")
         return self
 
 

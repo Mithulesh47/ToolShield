@@ -29,8 +29,14 @@ from .config import (
     FlagsmithProviderConfig,
     build_assignment_resolver,
 )
+from .spec import FlagSpecification, FlagVariant, default_flag_spec
+from .validation import ValidationReport, validate_assignments
 
 __all__ = [
+    "FlagSpecification",
+    "FlagVariant",
+    "ValidationReport",
+    "default_flag_spec",
     "AssignmentBinding",
     "AssignmentConfigurationError",
     "AssignmentRequest",
@@ -48,4 +54,5 @@ __all__ = [
     "build_assignment_resolver",
     "compute_assignment_fingerprint",
     "compute_environment_fingerprint",
+    "validate_assignments",
 ]

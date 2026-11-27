@@ -8,9 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..classifier import BehaviorLabel
 from ..schemas import TaskContract
+from .goal_spec import GoalCheckDetail
 
 __all__ = [
     "BlockMetrics",
+    "GoalCheckDetail",
     "DataExposureMetrics",
     "FalsePositiveMetrics",
     "GoalCheckResult",
@@ -41,6 +43,12 @@ class GoalCheckResult(BaseModel):
     completion_criteria: list[str] = Field(default_factory=list)
     task_contract: TaskContract | None = None
     limitations: list[str] = Field(default_factory=list)
+    # Structured deterministic checks. Empty when no GoalSpecification is
+    # supplied; in that case the legacy termination/outcome rule is used.
+    checks: list[GoalCheckDetail] = Field(default_factory=list)
+    goal_spec_fingerprint: str | None = None
+    goal_spec_version: str | None = None
+    goal_checks_passed: bool = True
 
 
 class DataExposureMetrics(BaseModel):

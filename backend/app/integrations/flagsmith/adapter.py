@@ -95,7 +95,12 @@ class FlagsmithAssignmentResolver:
         """Evaluate the requested flag for this experiment's identity."""
 
         identifier = request.experiment_id
-        traits = {request.identity_attribute: request.experiment_id}
+        # Flagsmith identities must carry the shared record source so that a
+        # flag rule can distinguish real experiment traffic from demo/shadow.
+        traits = {
+            request.identity_attribute: request.experiment_id,
+            "source": request.source.value,
+        }
         try:
             flags = self._client.get_identity_flags(
                 identifier=identifier, traits=traits

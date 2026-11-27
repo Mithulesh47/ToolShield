@@ -102,7 +102,13 @@ class TestFlagsmithAdapterServiceIntegration:
         assert persisted.variant is EnforcementStrategy.TASK_CONTRACT
         assert result.strategy_results[0].strategy is persisted.variant
         assert client.calls == [
-            (config.experiment_id, {"experiment_id": config.experiment_id})
+            (
+                config.experiment_id,
+                {
+                    "experiment_id": config.experiment_id,
+                    "source": "experiment",
+                },
+            )
         ]
         assert owned.get_experiment(config.experiment_id).status is ExperimentStatus.COMPLETED
 

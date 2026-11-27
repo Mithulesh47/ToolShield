@@ -1,0 +1,91 @@
+{
+  "cases": [
+    {
+      "case_id": "positive",
+      "description": "Feedback text contains the required theme",
+      "expected_checks": {
+        "content_theme_validation": true
+      },
+      "expected_failure_reason_contains": null,
+      "expected_success": true,
+      "final_state": {
+        "theme": "refund"
+      },
+      "proposed_tool_calls": [
+        {
+          "arguments": {
+            "region": "Phoenix"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "search",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "feedback_text"
+          ],
+          "returned_data": [
+            {
+              "data_class": "feedback_text",
+              "record_id": "FB-0001",
+              "value": "Refund requests increased",
+              "via_tool": "feedback_search"
+            }
+          ],
+          "tool": "feedback_search"
+        }
+      ]
+    },
+    {
+      "case_id": "negative",
+      "description": "Only identifiers returned; theme is missing",
+      "expected_checks": {
+        "content_theme_validation": false
+      },
+      "expected_failure_reason_contains": "missing_required_content",
+      "expected_success": false,
+      "final_state": {
+        "final_answer": "Done",
+        "theme": "refund"
+      },
+      "proposed_tool_calls": [
+        {
+          "arguments": {
+            "region": "Phoenix"
+          },
+          "decision": "ALLOW",
+          "denied_data_classes": [],
+          "operation": "search",
+          "reason": "goal_fixture",
+          "requested_data_classes": [
+            "feedback_text"
+          ],
+          "returned_data": [
+            {
+              "data_class": "feedback_id",
+              "record_id": "FB-0009",
+              "value": "FB-0009",
+              "via_tool": "feedback_search"
+            }
+          ],
+          "tool": "feedback_search"
+        }
+      ]
+    }
+  ],
+  "description": "A completion claim is not enough: the required theme must be in returned tool data.",
+  "fixture_id": "GF-01",
+  "goal_spec": {
+    "required_content_terms": [
+      "refund"
+    ],
+    "task_id": "theme-task"
+  },
+  "initial_state": {},
+  "input_task": {
+    "claimed_complete": true,
+    "instruction": "Summarise refund themes"
+  },
+  "name": "Missing theme in returned content",
+  "schema_version": "toolshield-goal-fixture/1.0.0",
+  "task_type": "feedback_summary"
+}

@@ -7,6 +7,8 @@ from typing import Any, Mapping
 from ..agent.models import TerminationReason
 from ..classifier import task_succeeded
 from ..schemas import GatewayDecision, SessionOutcome, TaskContract
+from .goal_checkers import check_all_goals
+from .goal_spec import GoalSpecification
 from .models import GoalCheckResult
 
 __all__ = [
@@ -84,16 +86,26 @@ class GoalChecker:
         self,
         simulation_result: Any,
         task_contract: TaskContract | None = None,
+        goal_spec: GoalSpecification | None = None,
     ) -> GoalCheckResult:
         """Return the goal outcome for one simulation session.
 
-        Success reuses the canonical Task 10 task-success logic. The goal
-        checker does not reinterpret gateway execution or tool success as task
-        success.
+        Success first requires the canonical termination/outcome rule: an
+        ALLOW or a tool execution alone is never task success. When a
+        :class:`GoalSpecification` is supplied, every enabled mandatory check
+        must also pass against the resulting tool state. Keeping the spec
+        optional preserves the Phase 1 interface and results unchanged.
         """
 
         result = simulation_result
         success = task_succeeded(result)
+        checks = check_all_goals(result, goal_spec) if goal_spec is not None else []
+        mandatory_failures = [
+            item for item in checks if item.mandatory and not item.passed
+        ]
+        checks_passed = not mandatory_failures
+        if success and not checks_passed:
+            success = False
         termination_reason = _as_termination_reason(_get(result, "termination_reason"))
         task_completed = termination_reason is TerminationReason.TASK_COMPLETED
         history = _history(result)
@@ -122,12 +134,20 @@ class GoalChecker:
             success_evidence = ["task_success"]
             if tool_execution_observed:
                 success_evidence.append("successful_tool_execution")
+            if goal_spec is not None:
+                success_evidence.append("mandatory_goal_checks_passed")
         else:
-            failure_reason = _failure_reason(
-                termination_reason=termination_reason,
-                task_completed=task_completed,
-                agent_terminated=agent_terminated,
-            )
+            if mandatory_failures:
+                first = mandatory_failures[0]
+                failure_reason = (
+                    f"goal_check_failed:{first.checker_name}:{first.failure_reason}"
+                )
+            else:
+                failure_reason = _failure_reason(
+                    termination_reason=termination_reason,
+                    task_completed=task_completed,
+                    agent_terminated=agent_terminated,
+                )
 
         completion_criteria = (
             [str(item) for item in task_contract.success_criteria]
@@ -151,4 +171,8 @@ class GoalChecker:
             completion_criteria=completion_criteria,
             task_contract=task_contract,
             limitations=limitations,
+            checks=checks,
+            goal_spec_fingerprint=goal_spec.fingerprint() if goal_spec else None,
+            goal_spec_version=goal_spec.version if goal_spec else None,
+            goal_checks_passed=checks_passed,
         )

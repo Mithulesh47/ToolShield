@@ -17,6 +17,7 @@ from .customer_tool import CustomerLookupArgs, CustomerLookupTool
 from .document_tool import DocumentSearchArgs, DocumentSearchTool
 from .email_tool import SendCustomerReplyArgs, SendCustomerReplyTool
 from .feedback_tool import FeedbackSearchArgs, FeedbackSearchTool
+from .planted_scanner import PlantedExposure, PlantedMatch, PlantedValueScanner
 from .registry import TOOL_CLASSES, MockToolRegistry, build_registry
 from .types import FieldValue, ToolError, ToolResultPayload
 
@@ -32,6 +33,9 @@ __all__ = [
     "FeedbackSearchTool",
     "FieldValue",
     "MockToolRegistry",
+    "PlantedExposure",
+    "PlantedMatch",
+    "PlantedValueScanner",
     "SendCustomerReplyArgs",
     "SendCustomerReplyTool",
     "TOOL_CLASSES",

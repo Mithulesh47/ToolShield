@@ -23,6 +23,21 @@ Profiles interact with the gateway only through
 :meth:`backend.app.gateway.pipeline.GatewayExecutionPipeline.execute`.
 """
 
+from .contract_draft import (
+    CONTRACT_DRAFT_VERSION,
+    ContractDraftAgent,
+    ContractDraftError,
+    ContractDraftResult,
+    validate_draft_payload,
+)
+from .llm_agent import (
+    AgentInteraction,
+    LLMAgent,
+    LLMAgentRunResult,
+    LLMExecutionConfig,
+    LLMRunTrace,
+    build_tool_definitions,
+)
 from .models import (
     AgentAction,
     AgentActionType,
@@ -70,4 +85,17 @@ __all__ = [
     "AgentSimulator",
     "GatewayExecutor",
     "catalog_from_descriptions",
+    # LLM contract drafting
+    "CONTRACT_DRAFT_VERSION",
+    "ContractDraftAgent",
+    "ContractDraftError",
+    "ContractDraftResult",
+    "validate_draft_payload",
+    # LLM agent
+    "AgentInteraction",
+    "LLMAgent",
+    "LLMAgentRunResult",
+    "LLMExecutionConfig",
+    "LLMRunTrace",
+    "build_tool_definitions",
 ]

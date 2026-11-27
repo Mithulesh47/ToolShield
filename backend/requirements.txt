@@ -1,7 +1,14 @@
 # ToolShield backend runtime/test dependencies.
-# Python 3.12; sqlite3 is provided by the standard library.
+# Python 3.12+; sqlite3 is provided by the standard library.
 pydantic==2.14.4
 pytest==9.2.0
+# HTTP API layer (FastAPI + ASGI server + SQLModel persistence).
+fastapi==0.165.0
+uvicorn==0.38.0
+sqlmodel==0.0.50
+sqlalchemy==2.0.58
+# TestClient used by the API test suite.
+httpx==0.28.1
 # Official Flagsmith Python SDK (server-side, remote evaluation only).
 # Imported lazily by backend/app/integrations/flagsmith/adapter.py.
 flagsmith==6.7.0

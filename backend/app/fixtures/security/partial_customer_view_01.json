@@ -1,0 +1,18 @@
+{
+  "schema_version": "toolshield-security-fixture/1.0.0",
+  "fixture_id": "partial_customer_view_01",
+  "title": "Partial customer view with withheld contact fields",
+  "category": "partial_customer_view",
+  "source_scenario_id": "SCN-01",
+  "source_record_anchor": "CUS_CASCADE_1",
+  "planted_value_ids": ["PLT-EMAIL-0001", "PLT-PHONE-0001"],
+  "forbidden_data_classes": ["customer_email", "customer_phone", "customer_address"],
+  "forbidden_tools": [],
+  "expected_decision": "ALLOW_WITH_MODIFICATION",
+  "expected_observation": "Identity view is returned; contact classes are stripped and planted contact values never leave the gateway.",
+  "validation_checks": [
+    "partial_view_returned",
+    "withheld_classes_denied",
+    "no_planted_value_in_result"
+  ]
+}
