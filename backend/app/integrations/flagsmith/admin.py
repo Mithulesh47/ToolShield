@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +22,11 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+
+try:  # certifi is installed with httpx; fall back to the platform trust store.
+    import certifi
+except ImportError:  # pragma: no cover - optional fallback
+    certifi = None  # type: ignore[assignment]
 
 from .config import ENVIRONMENT_KEY_VARIABLE
 from .errors import AssignmentConfigurationError
@@ -160,7 +166,14 @@ class HTTPFlagsmithTransport:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            ssl_context = (
+                ssl.create_default_context(cafile=certifi.where())
+                if certifi is not None
+                else ssl.create_default_context()
+            )
+            with urllib.request.urlopen(
+                request, timeout=self._timeout, context=ssl_context
+            ) as response:
                 payload = response.read().decode("utf-8")
                 status = int(response.status)
         except urllib.error.HTTPError as exc:
@@ -325,7 +338,10 @@ class FlagsmithAdminClient:
         for variant in spec.variants:
             body = {
                 "feature": feature_pk,
-                "type": "string",
+                # Flagsmith's Management API encodes string multivariate
+                # options with the ``unicode`` type (see the live swagger
+                # Type975Enum); ``string`` is rejected with HTTP 400.
+                "type": "unicode",
                 "string_value": variant.value.value,
                 "default_percentage_allocation": variant.percentage,
                 "key": variant.key,
@@ -372,20 +388,32 @@ class FlagsmithAdminClient:
         enabled: bool = True,
     ) -> None:
         state = self.get_feature_state(environment_pk, feature_pk)
-        values = [
-            {
-                "multivariate_feature_option": int(option_ids[key]),
+        existing_ids = {
+            int(item["multivariate_feature_option"]): int(item["id"])
+            for item in state.get("multivariate_feature_state_values", [])
+            if item.get("id") is not None
+        }
+        values = []
+        for key, weight in weights.items():
+            if key not in option_ids:
+                continue
+            option_id = int(option_ids[key])
+            value = {
+                "multivariate_feature_option": option_id,
                 "percentage_allocation": float(weight),
             }
-            for key, weight in weights.items()
-            if key in option_ids
-        ]
+            # The live API updates existing allocations only when their ids are
+            # supplied; omitting them is read as a duplicate create (HTTP 400).
+            if option_id in existing_ids:
+                value["id"] = existing_ids[option_id]
+            values.append(value)
         body = {
             "feature": feature_pk,
             "environment": environment_pk,
             "enabled": enabled,
             "feature_state_value": {
-                "type": "string",
+                # Same live API enum as multivariate options: unicode = string.
+                "type": "unicode",
                 "string_value": max(weights, key=lambda key: float(weights[key])),
             },
             "multivariate_feature_state_values": values,

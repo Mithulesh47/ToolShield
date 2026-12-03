@@ -238,19 +238,20 @@ def _event_evidence(*, spec: FlagSpecification, environ: dict[str, str]) -> dict
 def _sink_from_environ(environ: dict[str, str]) -> FlagsmithMetricsSink:
     """Build the shared metrics sink using explicit environment values."""
 
-    from ..integrations.flagsmith.config import API_URL_VARIABLE, ENVIRONMENT_KEY_VARIABLE
+    from ..integrations.flagsmith.config import ENVIRONMENT_KEY_VARIABLE
     from ..integrations.flagsmith.metrics import (
-        DEFAULT_METRICS_API_URL,
+        DEFAULT_EVENTS_API_URL,
+        EVENTS_API_URL_VARIABLE,
         HTTPMetricTransport,
     )
 
     key = environ.get(ENVIRONMENT_KEY_VARIABLE, "").strip()
     if not key:
         raise AssignmentConfigurationError("flagsmith environment key is not configured")
-    api_url = environ.get(API_URL_VARIABLE, DEFAULT_METRICS_API_URL)
+    events_api_url = environ.get(EVENTS_API_URL_VARIABLE, DEFAULT_EVENTS_API_URL)
     timeout = int(environ.get("TOOLSHIELD_FLAGSMITH_REQUEST_TIMEOUT_SECONDS", "10"))
     return FlagsmithMetricsSink(
-        transport=HTTPMetricTransport(key, api_url, timeout=timeout)
+        transport=HTTPMetricTransport(key, events_api_url, timeout=timeout)
     )
 
 

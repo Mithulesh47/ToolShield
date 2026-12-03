@@ -303,7 +303,7 @@ def test_http_transport_parses_provider_receipt(monkeypatch: pytest.MonkeyPatch)
     class Response(io.BytesIO):
         status = 202
 
-    def fake_urlopen(request: Any, timeout: int) -> Response:
+    def fake_urlopen(request: Any, timeout: int, context: Any = None) -> Response:
         return Response(b'{"accepted": 1, "rejected": []}')
 
     monkeypatch.setattr(metrics_module.urllib.request, "urlopen", fake_urlopen)
@@ -318,7 +318,9 @@ def test_http_transport_rejects_success_without_receipt(monkeypatch: pytest.Monk
         status = 202
 
     monkeypatch.setattr(
-        metrics_module.urllib.request, "urlopen", lambda request, timeout: Response(b"")
+        metrics_module.urllib.request,
+        "urlopen",
+        lambda request, timeout, context=None: Response(b""),
     )
     transport = metrics_module.HTTPMetricTransport("ser.environment-key", "https://api.flagsmith.com/")
     with pytest.raises(RuntimeError):

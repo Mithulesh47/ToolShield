@@ -34,13 +34,8 @@ export function SafetyDemoPage() {
     <div>
       <PageHeader
         title="Safety Demo"
-        description="A deterministic, no-LLM walkthrough: the gateway blocks an unsafe call, the agent adapts, and the permitted retry completes the task."
       />
-      <Alert variant="warning" className="mb-4" title="Scripted demonstration">
-        The demo uses a synthetic principal and records decisions with
-        <code className="mx-1 font-mono">source=demo</code>. It is not an LLM run,
-        an experiment result or external validation.
-      </Alert>
+      
 
       <Card className="mb-4">
         <CardHeader>

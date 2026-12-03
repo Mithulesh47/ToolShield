@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -22,15 +23,22 @@ from typing import Any, Mapping, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
+try:  # certifi ships with httpx; fall back to the platform trust store.
+    import certifi
+except ImportError:  # pragma: no cover - optional fallback
+    certifi = None  # type: ignore[assignment]
+
 from ...platform.models import Event, SessionRecord
 from ...schemas import EventName, SourceTag
-from .config import API_URL_VARIABLE, ENVIRONMENT_KEY_VARIABLE
+from .config import ENVIRONMENT_KEY_VARIABLE
 
 __all__ = [
     "EVENT_BATCH_ACCEPTED_STATUSES",
     "FLAGSMITH_METRIC_NAMES",
     "EventBatchReceipt",
     "FlagsmithMetric",
+    "DEFAULT_EVENTS_API_URL",
+    "EVENTS_API_URL_VARIABLE",
     "FlagsmithMetricTransport",
     "FlagsmithMetricsSink",
     "HTTPMetricTransport",
@@ -40,7 +48,13 @@ __all__ = [
     "validate_experiment_metric",
 ]
 
-DEFAULT_METRICS_API_URL = "https://api.flagsmith.com/"
+#: Flagsmith Cloud uses a dedicated event ingestion host. Posting events to
+#: the Management API host returns 404 even when credentials and a warehouse
+#: are valid. Self-hosted deployments override this with EVENTS_API_URL_VARIABLE.
+EVENTS_API_URL_VARIABLE = "TOOLSHIELD_FLAGSMITH_EVENTS_API_URL"
+DEFAULT_EVENTS_API_URL = "https://events.api.flagsmith.com/"
+# Backwards-compatible alias for callers importing the old constant.
+DEFAULT_METRICS_API_URL = DEFAULT_EVENTS_API_URL
 #: Flagsmith rejects timestamps before 2020 and more than 24 h in the future.
 MIN_EVENT_TIMESTAMP_MS = 1_577_836_800_000
 MAX_EVENT_FUTURE_SECONDS = 24 * 60 * 60
@@ -156,7 +170,8 @@ class HTTPMetricTransport:
 
     def __init__(self, environment_key: str, api_url: str, timeout: int = 10) -> None:
         self._key = environment_key
-        self._url = api_url.rstrip("/") + "/api/v1/events/"
+        base = (api_url or DEFAULT_EVENTS_API_URL).rstrip("/")
+        self._url = f"{base}/v1/events"
         self._timeout = timeout
 
     def post_events(self, events: list[dict[str, Any]]) -> EventBatchReceipt:
@@ -172,7 +187,14 @@ class HTTPMetricTransport:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            ssl_context = (
+                ssl.create_default_context(cafile=certifi.where())
+                if certifi is not None
+                else ssl.create_default_context()
+            )
+            with urllib.request.urlopen(
+                request, timeout=self._timeout, context=ssl_context
+            ) as response:
                 status = int(response.status)
                 payload = response.read().decode("utf-8")
         except Exception:
@@ -214,8 +236,10 @@ class FlagsmithMetricsSink:
             key = os.environ.get(ENVIRONMENT_KEY_VARIABLE, "").strip()
             if not key:
                 raise MetricConfigurationError("flagsmith environment key is not configured")
-            api_url = os.environ.get(API_URL_VARIABLE, DEFAULT_METRICS_API_URL)
-            self._transport = HTTPMetricTransport(key, api_url)
+            events_api_url = os.environ.get(
+                EVENTS_API_URL_VARIABLE, DEFAULT_EVENTS_API_URL
+            )
+            self._transport = HTTPMetricTransport(key, events_api_url)
 
     def submit(self, metric: FlagsmithMetric) -> EventBatchReceipt:
         """Submit one metric; raise on failure so the outbox can retry.
